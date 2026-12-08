@@ -119,6 +119,9 @@
     var canvas = document.getElementById(canvasId);
     if (!canvas) { return; }
 
+    var existing = Chart.getChart(canvas);
+    if (existing) { existing.destroy(); }
+
     var options = baseOptions();
     options.indexAxis = 'y';
     options.plugins.tooltip.callbacks = {
@@ -166,6 +169,9 @@
   function renderCumulativeLine(canvasId, data) {
     var canvas = document.getElementById(canvasId);
     if (!canvas) { return; }
+
+    var existing = Chart.getChart(canvas);
+    if (existing) { existing.destroy(); }
 
     var options = baseOptions();
     options.plugins.legend = {
@@ -230,6 +236,9 @@
   function renderSeasonCombo(canvasId, data) {
     var canvas = document.getElementById(canvasId);
     if (!canvas) { return; }
+
+    var existing = Chart.getChart(canvas);
+    if (existing) { existing.destroy(); }
 
     var podiums = data.podiums || [];
     var extraPodiums = data.wins.map(function (wins, index) {

@@ -2,7 +2,9 @@
 
 A Django app that stores every Formula 1 race classification from the FastF1
 pickles in `dumps/` inside a single SQL table, then explores the data with charts
-and a re-implementation of the original `get_stat()` idea.
+and a re-implementation of the original `get_stat()` idea. The same pages are
+published as a static site on **GitHub Pages** at
+<https://mingsit.github.io/f1-history-result-analysis/>.
 
 ## What it does
 
@@ -47,6 +49,27 @@ python manage.py runserver
 ```
 
 Then open <http://127.0.0.1:8000/>.
+
+## GitHub Pages
+
+GitHub Pages cannot run Django, so `manage.py export_static` renders every page
+into `_site` and writes compact JSON datasets in `_site/data`. The hosted copy
+keeps the Dashboard, Results and Drivers filters interactive by running the
+same aggregation and filtering rules in the browser
+(`static/js/static-app.js`). Query strings stay shareable: opening
+`/results/?race=sao` or `/?mode=point&average=1` applies the filters after the
+static page loads.
+
+Build the site locally with:
+
+```bash
+python manage.py export_static --out _site --base /f1-history-result-analysis
+```
+
+The `.github/workflows/pages.yml` workflow runs the same command and deploys
+`_site` to GitHub Pages on every push to `main`. Detail pages for every driver
+and race are pre-rendered, and each season of the standings is written to its
+own folder (for example `/standings/1990/`) because Pages ignores query strings.
 
 The import step calls `read_all_data()` from the existing `main.py`, reads every
 `dumps/*.pkl` file and fills the `results_raceresult` table (26,250 rows /
@@ -117,10 +140,12 @@ results/
   views.py
   templates/results/    Dashboard, results, race, standings, drivers
   management/commands/import_dumps.py
+  management/commands/export_static.py  static GitHub Pages build
   templatetags/f1_extras.py
 templates/base.html
 static/css/style.css
-static/js/                vendored Chart.js + chart helpers
+static/js/                vendored Chart.js, chart helpers, static filters
+.github/workflows/        GitHub Pages deployment
 dumps/                    existing FastF1 pickles (untouched)
 main.py                   original collection / stats script (untouched)
 ```
@@ -129,6 +154,9 @@ main.py                   original collection / stats script (untouched)
 
 * Chart.js is vendored in `static/js/`, so the UI works without an internet
   connection.
+* The GitHub Pages build pre-renders the pages and runs the filters from the
+  JSON datasets, so no Django server is needed there. Rebuild and redeploy by
+  pushing to `main` (the Pages workflow does it automatically).
 * Race names are bundled in `results/data/race_names.json` (captured once from
   the public Ergast/Jolpica calendar), so no network call is needed at runtime.
   Rounds missing from that file fall back to `Round N`.

@@ -17,9 +17,9 @@
       <h2>Filters</h2>
       <p>Choose a statistic, weighting and season range for the leaderboard.</p>
     </div>
-    <span class="pill">{{ year_from }} – {{ year_to }}</span>
+    <span class="pill" id="dashboard-range-pill">{{ year_from }} – {{ year_to }}</span>
   </div>
-  <form method="get" class="controls">
+  <form method="get" class="controls" id="dashboard-form">
     <div class="field">
       <label for="mode">Statistic</label>
       <select name="mode" id="mode">
@@ -59,17 +59,18 @@
 <div class="card">
   <div class="card-head">
     <div>
-      <h2>{{ metric_label }}</h2>
-      <p>Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
+      <h2 id="dashboard-chart-title">{{ metric_label }}</h2>
+      <p id="dashboard-chart-sub">Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
     </div>
-    <span class="pill">{{ min_year }} – {{ max_year }}</span>
+    <span class="pill" id="dashboard-chart-pill">{{ min_year }} – {{ max_year }}</span>
   </div>
   {% if chart.labels %}
-    <div class="chart-box" style="height: {{ chart_height }}px;">
+    <div class="chart-box" id="dashboard-chart-box" style="height: {{ chart_height }}px;">
       <canvas id="statChart" aria-label="{{ metric_label }} leaderboard chart" role="img"></canvas>
     </div>
   {% else %}
-    <div class="no-data">No race results have been imported yet.</div>
+    <div class="chart-box" id="dashboard-chart-box" style="height: 320px; display: none;"></div>
+    <div class="no-data" id="dashboard-chart-empty">No race results have been imported yet.</div>
   {% endif %}
 </div>
 
@@ -77,7 +78,7 @@
   <div class="card-head">
     <div>
       <h2>Leaderboard</h2>
-      <p>Showing top {{ items|length }} of {{ total_entities|num }} drivers. Teams are the ones each driver is most associated with.</p>
+      <p id="dashboard-table-sub">Showing top {{ items|length }} of {{ total_entities|num }} drivers. Teams are the ones each driver is most associated with.</p>
     </div>
     <a class="btn ghost" href="{% url 'results' %}">Browse race results →</a>
   </div>
@@ -88,7 +89,7 @@
           <th class="rank">#</th>
           <th>Driver</th>
           <th>Team</th>
-          <th class="num" title="{{ metric_label }}">STATISTIC</th>
+          <th class="num" id="dashboard-stat-header" title="{{ metric_label }}">STATISTIC</th>
           <th class="num">Wins</th>
           <th class="num">Podiums</th>
           <th class="num">Starts</th>
@@ -97,7 +98,7 @@
           <th>Active</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="dashboard-body">
         {% for item in items %}
           <tr>
             <td class="rank {% if item.rank <= 3 %}top{% endif %}">{{ item.rank }}</td>

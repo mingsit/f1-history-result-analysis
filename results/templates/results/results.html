@@ -8,7 +8,7 @@
   <div>
     <p class="eyebrow">The full table</p>
     <h1>Race results</h1>
-    <p class="sub">
+    <p class="sub" id="results-sub">
       {{ total_results|num }} classification row{{ total_results|pluralize }} match your filters
       {% if page_obj %}· page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}{% endif %}
     </p>
@@ -17,7 +17,7 @@
 </div>
 
 <div class="card">
-  <form method="get" class="controls">
+  <form method="get" class="controls" id="results-form">
     {% if driver %}<input type="hidden" name="driver" value="{{ driver }}">{% endif %}
     <div class="field grow">
       <label for="q">Search driver</label>
@@ -85,11 +85,13 @@
       </div>
     </details>
   </form>
-  {% if driver %}
-    <p class="hint">Filtered to <strong>{{ driver_name }}</strong>.
-      <a class="accent" href="{% url 'results' %}">Clear driver filter</a>
-    </p>
-  {% endif %}
+  <div id="results-driver-hint">
+    {% if driver %}
+      <p class="hint">Filtered to <strong>{{ driver_name }}</strong>.
+        <a class="accent" href="{% url 'results' %}">Clear driver filter</a>
+      </p>
+    {% endif %}
+  </div>
 </div>
 
 <div class="card">
@@ -98,7 +100,7 @@
       <h2>Classifications</h2>
       <p>Click a race name to open the full classification.</p>
     </div>
-    <span class="pill">{{ total_results|num }} rows</span>
+    <span class="pill" id="results-pill">{{ total_results|num }} rows</span>
   </div>
   <div class="table-wrap">
     <table class="data-table">
@@ -115,7 +117,7 @@
           <th>Time / status</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="results-body">
         {% for row in page_obj %}
           <tr>
             <td class="muted">{{ row.year }}</td>
@@ -158,9 +160,11 @@
     </table>
   </div>
 
-  {% if page_obj.paginator.num_pages > 1 %}
-    {% include "results/_pagination.html" %}
-  {% endif %}
+  <div id="results-pagination">
+    {% if page_obj.paginator.num_pages > 1 %}
+      {% include "results/_pagination.html" %}
+    {% endif %}
+  </div>
 </div>
 {% endblock %}
 
