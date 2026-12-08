@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}{{ year }} {{ race_name }} · F1 Race Results{% endblock %}
+
+{% block content %}
+<a class="back-link" href="{% url 'results' %}?year={{ year }}">← {{ year }} season results</a>
+
+<div class="page-head">
+  <div>
+    <p class="eyebrow">{{ year }} season · Round {{ round }}</p>
+    <h1>{{ race_name }}</h1>
+    <p class="sub">
+      {{ starters }} starters · {{ finished }} classified · {{ points_finishers }} points finishers
+      {% if winning_margin is not None %}· winning margin +{{ winning_margin|num:3 }}s{% endif %}
+    </p>
+  </div>
+  <a class="btn ghost" href="{% url 'standings' %}?year={{ year }}">{{ year }} standings →</a>
+</div>
+
+{% if winner %}
+  <div class="champion-card">
+    <div class="champion-main">
+      <div class="champion-avatar" style="--team-color: {{ winner.color }}">{{ winner.driver_name|initials }}</div>
+      <div>
+        <div class="champion-name">{{ winner.driver_name }}</div>
+        <div class="champion-meta">
+          Winner · {{ winner.team_name }}{% if winner.grid_position %} · started P{{ winner.grid_position }}{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="champion-points">
+      <strong>{{ winner.time_seconds|duration }}</strong>
+      <span>Race time</span>
+    </div>
+  </div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Classification</h2>
+      <p>Winner's race time is rounded to the nearest second; other times are gaps to the winner.</p>
+    </div>
+    <span class="pill">{{ starters }} entries</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="num">Pos</th>
+          <th>Driver</th>
+          <th>Team</th>
+          <th class="num">Grid</th>
+          <th class="num">Laps</th>
+          <th>Time / gap</th>
+          <th class="num">Pts</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr {% if row.position == 1 %}class="winner-row"{% endif %}>
+            <td class="num">
+              {% if row.position %}
+                <span class="pos-badge {% if row.position == 1 %}p1{% elif row.position == 2 %}p2{% elif row.position == 3 %}p3{% endif %}">{{ row.position }}</span>
+              {% else %}
+                <span class="pos-badge out">{{ row.classified_position|default:'—' }}</span>
+              {% endif %}
+            </td>
+            <td>
+              <a class="driver-link" href="{% url 'driver_detail' row.driver_id %}">
+                <span class="team-dot" style="--team-color: {{ row.color }}"></span>{{ row.driver_name }}
+              </a>
+            </td>
+            <td class="muted nowrap">{{ row.team_name }}</td>
+            <td class="num muted">{{ row.grid_position|default:'—' }}</td>
+            <td class="num muted">{{ row.laps|default:'—' }}</td>
+            <td class="nowrap">
+              {% if row.position == 1 and row.time_seconds %}
+                {{ row.time_seconds|duration }}
+              {% elif row.time_seconds %}
+                <span class="muted">{{ row.time_seconds|gap }}</span>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td class="num {% if row.points %}strong{% else %}muted{% endif %}">{{ row.points|num }}</td>
+            <td class="muted nowrap">{{ row.status|default:'—' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

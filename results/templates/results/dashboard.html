@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}Dashboard · F1 Race Results{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <h1>Formula 1 <span class="accent">history</span>, in numbers.</h1>
+    <p class="lede">Every Grand Prix classification from 1950 to today</p>
+  </div>
+</section>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Filters</h2>
+      <p>Choose a statistic, weighting and season range for the leaderboard.</p>
+    </div>
+    <span class="pill">{{ year_from }} – {{ year_to }}</span>
+  </div>
+  <form method="get" class="controls">
+    <div class="field">
+      <label for="mode">Statistic</label>
+      <select name="mode" id="mode">
+        <option value="win" {% if mode == 'win' %}selected{% endif %}>Wins</option>
+        <option value="podium" {% if mode == 'podium' %}selected{% endif %}>Podiums</option>
+        <option value="point" {% if mode == 'point' %}selected{% endif %}>Points (latest system)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="weighting">Weighting</label>
+      <select name="weighting" id="weighting">
+        <option value="race" {% if weighting == 'race' %}selected{% endif %}>Every race equal</option>
+        <option value="year" {% if weighting == 'year' %}selected{% endif %}>Every season equal</option>
+      </select>
+    </div>
+    <div class="field narrow">
+      <label for="year_from">From</label>
+      <input type="number" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
+    </div>
+    <div class="field narrow">
+      <label for="year_to">To</label>
+      <input type="number" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
+    </div>
+    <div class="field checkbox">
+      <input type="checkbox" name="average" id="average" value="1" {% if average %}checked{% endif %}>
+      <label for="average">Average</label>
+    </div>
+    <div class="field narrow" id="threshold-field" {% if not average %}hidden{% endif %}>
+      <label for="threshold" id="threshold-label">Min. {% if weighting == 'year' %}seasons{% else %}races{% endif %}</label>
+      <input type="number" name="threshold" id="threshold" min="1" value="{{ threshold }}" {% if not average %}disabled{% endif %}>
+    </div>
+    <button class="btn" type="submit">Apply</button>
+    <a class="btn ghost" href="{% url 'dashboard' %}">Reset</a>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>{{ metric_label }}</h2>
+      <p>Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
+    </div>
+    <span class="pill">{{ min_year }} – {{ max_year }}</span>
+  </div>
+  {% if chart.labels %}
+    <div class="chart-box" style="height: {{ chart_height }}px;">
+      <canvas id="statChart" aria-label="{{ metric_label }} leaderboard chart" role="img"></canvas>
+    </div>
+  {% else %}
+    <div class="no-data">No race results have been imported yet.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Leaderboard</h2>
+      <p>Showing top {{ items|length }} of {{ total_entities|num }} drivers. Teams are the ones each driver is most associated with.</p>
+    </div>
+    <a class="btn ghost" href="{% url 'results' %}">Browse race results →</a>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="rank">#</th>
+          <th>Driver</th>
+          <th>Team</th>
+          <th class="num" title="{{ metric_label }}">STATISTIC</th>
+          <th class="num">Wins</th>
+          <th class="num">Podiums</th>
+          <th class="num">Starts</th>
+          <th class="num">Seasons</th>
+          <th class="num" title="Points under the latest 25-18-15-12-10-8-6-4-2-1 system">Weighted pts</th>
+          <th>Active</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+          <tr>
+            <td class="rank {% if item.rank <= 3 %}top{% endif %}">{{ item.rank }}</td>
+            <td>
+              <a class="driver-link" href="{% url 'driver_detail' item.key %}">
+                <span class="team-dot" style="--team-color: {{ item.color }}"></span>{{ item.name }}
+              </a>
+            </td>
+            <td class="muted">{{ item.team_name }}</td>
+            <td class="num strong" title="{{ item.value|num }}{{ tooltip_suffix }}">{{ item.value|num }}</td>
+            <td class="num">{{ item.wins|num }}</td>
+            <td class="num">{{ item.podiums|num }}</td>
+            <td class="num">{{ item.starts|num }}</td>
+            <td class="num">{{ item.seasons|num }}</td>
+            <td class="num">{{ item.weighted_points|num }}</td>
+            <td class="muted nowrap">{{ item.years|year_ranges }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="10" class="no-data">No results to display.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ chart|json_script:"stat-chart-data" }}
+  <script>
+    (function () {
+      var data = JSON.parse(document.getElementById('stat-chart-data').textContent);
+      if (data.labels.length) {
+        F1Charts.statBar('statChart', data);
+      }
+
+      var average = document.getElementById('average');
+      var weighting = document.getElementById('weighting');
+      var field = document.getElementById('threshold-field');
+      var label = document.getElementById('threshold-label');
+      var input = document.getElementById('threshold');
+
+      function syncThreshold() {
+        var averaging = average.checked;
+        var seasons = weighting.value === 'year';
+        label.textContent = 'Min. ' + (seasons ? 'seasons' : 'races');
+        field.hidden = !averaging;
+        input.disabled = !averaging;
+      }
+
+      if (average && weighting && field && label && input) {
+        average.addEventListener('change', syncThreshold);
+        weighting.addEventListener('change', syncThreshold);
+        syncThreshold();
+      }
+    })();
+  </script>
+{% endblock %}

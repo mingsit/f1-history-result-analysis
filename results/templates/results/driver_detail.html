@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}{{ career.name }} · F1 Race Results{% endblock %}
+
+{% block content %}
+<a class="back-link" href="{% url 'drivers' %}">← All drivers</a>
+
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Driver profile</p>
+    <h1>{{ career.name }}</h1>
+    <p class="sub">
+      {% if career.number %}<span class="number-badge" style="--team-color: {{ career.color }}">{{ career.number }}</span>{% endif %}
+      {{ career.team_name }} ·
+      {{ career.years|year_ranges }}
+      · {{ career.seasons }} season{{ career.seasons|pluralize }}
+    </p>
+    {% if career.title_years %}
+      <div class="badge-row">
+        {% for title_year in career.title_years %}
+          <span class="badge">{{ title_year }} title</span>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+  <a class="btn ghost" href="{% url 'results' %}?driver={{ career.driver_id }}">All race results →</a>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi"><span class="kpi-value">{{ career.championships|num }}</span><span class="kpi-label">Titles</span></div>
+  <div class="kpi"><span class="kpi-value">{{ career.wins|num }}</span><span class="kpi-label">Wins</span></div>
+  <div class="kpi"><span class="kpi-value">{{ career.podiums|num }}</span><span class="kpi-label">Podiums</span></div>
+  <div class="kpi"><span class="kpi-value">{{ career.starts|num }}</span><span class="kpi-label">Starts</span></div>
+  <div class="kpi"><span class="kpi-value">{{ career.points|num }}</span><span class="kpi-label">Points</span></div>
+  <div class="kpi"><span class="kpi-value">{% if career.best_finish %}P{{ career.best_finish }}{% else %}—{% endif %}</span><span class="kpi-label">Best finish</span></div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Season by season</h2>
+      <p>Wins (gold) plus other podiums (pale grey) stack on the left axis; normalised points (pale blue) use the right axis and the latest 25-18-15-12-10-8-6-4-2-1 system.</p>
+    </div>
+    <span class="pill" style="--team-color: {{ career.color }}">{{ career.name }}</span>
+  </div>
+  {% if chart.labels %}
+    <div class="chart-box">
+      <canvas id="careerChart" aria-label="Career chart" role="img"></canvas>
+    </div>
+  {% else %}
+    <div class="no-data">No season data.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Season totals</h2>
+      <p>WDC position is calculated by Grand Prix results only.</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Season</th>
+          <th>Team</th>
+          <th class="num">WDC Position</th>
+          <th class="num">Starts</th>
+          <th class="num">Wins</th>
+          <th class="num">Podiums</th>
+          <th class="num">Points</th>
+          <th class="num">Best</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for season in career.season_list %}
+          <tr {% if season.position == 1 %}class="champion-row"{% endif %}>
+            <td><a class="race-link" href="{% url 'standings' %}?year={{ season.year }}">{{ season.year }}</a></td>
+            <td class="muted nowrap">{{ season.team_name }}</td>
+            <td class="num">
+              {% if season.position %}
+                <span class="pos-badge {% if season.position == 1 %}p1{% elif season.position == 2 %}p2{% elif season.position == 3 %}p3{% endif %}">{{ season.position }}</span>
+              {% else %}—{% endif %}
+            </td>
+            <td class="num">{{ season.starts }}</td>
+            <td class="num">{{ season.wins }}</td>
+            <td class="num">{{ season.podiums }}</td>
+            <td class="num strong">{{ season.points|num }}</td>
+            <td class="num muted">{{ season.best_finish|default:'—' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Latest season · {{ career.latest_year }}</h2>
+      <p>Every Grand Prix result from the driver's most recent active season.</p>
+    </div>
+    <span class="pill" style="--team-color: {{ career.color }}">{{ career.latest_results|length }} races</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Race</th>
+          <th>Team</th>
+          <th class="num">Grid</th>
+          <th class="num">Pos</th>
+          <th class="num">Pts</th>
+          <th>Time / status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in career.latest_results %}
+          <tr {% if row.position == 1 %}class="winner-row"{% endif %}>
+            <td>
+              <a class="race-link" href="{% url 'race_detail' career.latest_year row.round %}">{{ row.race_name }}</a>
+              <span class="year-label">R{{ row.round }}</span>
+            </td>
+            <td class="muted nowrap">{{ row.team_name }}</td>
+            <td class="num muted">{{ row.grid_position|default:'—' }}</td>
+            <td class="num">
+              {% if row.position %}
+                <span class="pos-badge {% if row.position == 1 %}p1{% elif row.position == 2 %}p2{% elif row.position == 3 %}p3{% endif %}">{{ row.position }}</span>
+              {% else %}
+                <span class="pos-badge out">{{ row.classified_position|default:'—' }}</span>
+              {% endif %}
+            </td>
+            <td class="num {% if row.points %}strong{% else %}muted{% endif %}">{{ row.points|num }}</td>
+            <td class="muted nowrap">
+              {% if row.position == 1 and row.time_seconds %}
+                {{ row.time_seconds|duration }}
+              {% elif row.time_seconds %}
+                {{ row.time_seconds|gap }}
+              {% else %}
+                {{ row.status|default:'—' }}
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="no-data">No results for the latest season.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ chart|json_script:"career-chart-data" }}
+  <script>
+    (function () {
+      var data = JSON.parse(document.getElementById('career-chart-data').textContent);
+      if (data.labels.length) {
+        F1Charts.seasonCombo('careerChart', data);
+      }
+    })();
+  </script>
+{% endblock %}

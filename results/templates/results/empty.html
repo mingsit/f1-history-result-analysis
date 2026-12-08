@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}No data · F1 Race Results{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Getting started</p>
+    <h1>The database is still empty.</h1>
+    <p class="lede">Import the FastF1 pickles from <strong>dumps/</strong> into the SQL table, then reload this page.</p>
+  </div>
+</section>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Load the race results</h2>
+      <p>Open a terminal in the project folder and run:</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <pre><code>python manage.py migrate
+python manage.py import_dumps
+python manage.py runserver</code></pre>
+  </div>
+  <p class="hint">The import reads <code>dumps/*.pkl</code> through <code>read_all_data()</code> from <code>main.py</code> and fills the <code>results_raceresult</code> table.</p>
+</div>
+{% endblock %}

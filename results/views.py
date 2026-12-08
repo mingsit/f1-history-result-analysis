@@ -1,0 +1,347 @@
+from django.core.paginator import Paginator
+from django.db.models import F
+from django.http import Http404
+from django.shortcuts import render
+
+from . import stats
+from .models import RaceResult
+from .race_names import race_name
+from .utils import normalize_text
+
+PAGE_SIZE = 60
+
+
+def _as_int(value, default=None):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value, default=None):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def _query_string(request):
+    params = request.GET.copy()
+    params.pop('page', None)
+    return params.urlencode()
+
+
+def _query_params(request):
+    """GET parameters except ``page``, flattened into (key, value) pairs."""
+    params = request.GET.copy()
+    params.pop('page', None)
+    return [
+        (key, value)
+        for key in params
+        for value in params.getlist(key)
+    ]
+
+
+def _empty_context():
+    return {'summary': stats.dataset_summary(), 'active': 'dashboard'}
+
+
+def dashboard(request):
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    min_year, max_year = summary['min_year'], summary['max_year']
+
+    mode = request.GET.get('mode', 'win').lower()
+    if mode not in stats.MODES:
+        mode = 'win'
+    weighting = 'year' if request.GET.get('weighting') == 'year' else 'race'
+    equal_year_weight = weighting == 'year'
+    average = request.GET.get('average') == '1'
+    threshold = max(1, _as_int(request.GET.get('threshold'), 1))
+
+    year_from = _clamp(_as_int(request.GET.get('year_from'), min_year), min_year, max_year)
+    year_to = _clamp(_as_int(request.GET.get('year_to'), max_year), min_year, max_year)
+    if year_from > year_to:
+        year_from, year_to = year_to, year_from
+
+    all_items = stats.get_stat(
+        mode=mode,
+        year_from=year_from,
+        year_to=year_to,
+        equal_year_weight=equal_year_weight,
+        average=average,
+        average_threshold=threshold,
+        limit=None,
+    )
+    chart_items = all_items[:20]
+    table_items = all_items[:50]
+
+    metric = stats.MODES[mode]
+    stat_noun = {'win': 'wins', 'podium': 'podiums', 'point': 'points'}[mode]
+    if average:
+        per = 'season' if equal_year_weight else 'race'
+        metric_label = f'Average {metric.lower()} per {per}'
+    else:
+        metric_label = metric
+    if equal_year_weight:
+        tooltip_suffix = f' full seasons worth of {stat_noun}'
+        if average:
+            tooltip_suffix += ' per season'
+    else:
+        tooltip_suffix = f' {stat_noun}'
+        if average:
+            tooltip_suffix += ' per race'
+
+    chart = {
+        'labels': [item['name'] for item in chart_items],
+        'values': [round(item['value'], 3) for item in chart_items],
+        'colors': [item['color'] for item in chart_items],
+        'label': metric_label,
+        'suffix': tooltip_suffix,
+    }
+    chart_height = max(320, len(chart_items) * 30)
+
+    context = {
+        'active': 'dashboard',
+        'summary': summary,
+        'mode': mode,
+        'modes': stats.MODES,
+        'weighting': weighting,
+        'average': average,
+        'threshold': threshold,
+        'year_from': year_from,
+        'year_to': year_to,
+        'min_year': min_year,
+        'max_year': max_year,
+        'metric_label': metric_label,
+        'tooltip_suffix': tooltip_suffix,
+        'items': table_items,
+        'total_entities': len(all_items),
+        'chart': chart,
+        'chart_height': chart_height,
+    }
+    return render(request, 'results/dashboard.html', context)
+
+
+def results_list(request):
+    qs = RaceResult.objects.all()
+
+    year = _as_int(request.GET.get('year'))
+    if year:
+        qs = qs.filter(year=year)
+
+    round_number = _as_int(request.GET.get('round'))
+    if round_number:
+        qs = qs.filter(round=round_number)
+
+    team = request.GET.get('team') or ''
+    if team:
+        qs = qs.filter(team_id=team)
+
+    driver = request.GET.get('driver') or ''
+    driver_name = ''
+    if driver:
+        qs = qs.filter(driver_id=driver)
+        driver_name = (
+            RaceResult.objects.filter(driver_id=driver)
+            .values_list('driver_name', flat=True)
+            .first()
+            or driver
+        )
+
+    query = (request.GET.get('q') or '').strip()
+    if query:
+        qs = qs.filter(driver_search__icontains=normalize_text(query))
+
+    grid = _as_int(request.GET.get('grid'))
+    if grid is not None and grid < 1:
+        grid = None
+    if grid is not None:
+        qs = qs.filter(grid_position=grid)
+
+    finish = request.GET.get('finish') or ''
+    if finish == 'win':
+        qs = qs.filter(position=1)
+    elif finish == 'podium':
+        qs = qs.filter(position__lte=3)
+    elif finish == 'points':
+        qs = qs.filter(position__lte=10)
+
+    margin_op = request.GET.get('margin_op') or ''
+    if margin_op not in ('lt', 'gt'):
+        margin_op = ''
+    margin_value = _as_float(request.GET.get('margin_value'))
+    if margin_value is not None and margin_value < 0:
+        margin_value = None
+    if margin_op and margin_value is not None:
+        qs = qs.filter(**{f'winning_margin__{margin_op}': margin_value})
+    else:
+        margin_op = ''
+
+    qs = qs.order_by(
+        '-year', 'round', F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
+    )
+
+    paginator = Paginator(qs, PAGE_SIZE)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    team_items = stats.entity_directory(group_by='team')
+    teams = sorted(
+        ({'id': item['key'], 'name': item['name']} for item in team_items),
+        key=lambda item: item['name'],
+    )
+    driver_names = sorted(
+        {item['name'] for item in stats.entity_directory(group_by='driver')}
+    )
+
+    context = {
+        'active': 'results',
+        'page_obj': page_obj,
+        'total_results': paginator.count,
+        'years': stats.available_years(),
+        'teams': teams,
+        'driver_names': driver_names,
+        'year': year,
+        'round': round_number,
+        'team': team,
+        'driver': driver,
+        'driver_name': driver_name,
+        'query': query,
+        'grid': grid,
+        'finish': finish,
+        'margin_op': margin_op,
+        'margin_value': margin_value,
+        'querystring': _query_string(request),
+        'query_params': _query_params(request),
+    }
+    return render(request, 'results/results.html', context)
+
+
+def race_detail(request, year, round):
+    rows = list(
+        RaceResult.objects.filter(year=year, round=round).order_by(
+            F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
+        )
+    )
+    if not rows:
+        raise Http404('Race not found')
+
+    winner = next((row for row in rows if row.position == 1), None)
+    finished = sum(1 for row in rows if row.position is not None)
+    points_finishers = sum(1 for row in rows if row.position is not None and row.position <= 10)
+    event_name = rows[0].race_name or race_name(year, round, fallback=True)
+    margin = next(
+        (row.winning_margin for row in rows if row.winning_margin is not None),
+        None,
+    )
+
+    context = {
+        'active': 'results',
+        'year': year,
+        'round': round,
+        'race_name': event_name,
+        'winning_margin': margin,
+        'rows': rows,
+        'winner': winner,
+        'starters': len(rows),
+        'finished': finished,
+        'points_finishers': points_finishers,
+    }
+    return render(request, 'results/race_detail.html', context)
+
+
+def standings(request):
+    years = stats.available_years()
+    if not years:
+        return render(request, 'results/empty.html', _empty_context())
+
+    year = _as_int(request.GET.get('year'), years[0])
+    if year not in years:
+        year = years[0]
+
+    driver_table = stats.season_standings(year)
+    team_table = stats.constructor_standings(year)
+    chart = stats.season_cumulative_points(year, top_n=8)
+    races = (
+        RaceResult.objects.filter(year=year).values('year', 'round').distinct().count()
+    )
+    champion = driver_table[0] if driver_table else None
+
+    context = {
+        'active': 'standings',
+        'years': years,
+        'year': year,
+        'driver_table': driver_table,
+        'team_table': team_table,
+        'chart': chart,
+        'races': races,
+        'champion': champion,
+        'max_points': champion['points'] if champion else 0,
+    }
+    return render(request, 'results/standings.html', context)
+
+
+def drivers_list(request):
+    all_drivers = stats.entity_directory(group_by='driver')
+    items = all_drivers
+
+    query = (request.GET.get('q') or '').strip()
+    if query:
+        needle = normalize_text(query)
+        items = [
+            item for item in items
+            if needle in normalize_text(item['name']) or needle in normalize_text(item['key'])
+        ]
+
+    sort = request.GET.get('sort', 'wins')
+    sorters = {
+        'wins': lambda item: (-item['wins'], item['name']),
+        'starts': lambda item: (-item['starts'], item['name']),
+        'points': lambda item: (-item['points'], item['name']),
+        'name': lambda item: item['name'].lower(),
+        'seasons': lambda item: (-item['seasons'], item['name']),
+    }
+    items.sort(key=sorters.get(sort, sorters['wins']))
+
+    paginator = Paginator(items, 80)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    context = {
+        'active': 'drivers',
+        'page_obj': page_obj,
+        'total_drivers': len(items),
+        'query': query,
+        'driver_names': sorted({item['name'] for item in all_drivers}),
+        'sort': sort if sort in sorters else 'wins',
+        'querystring': _query_string(request),
+        'query_params': _query_params(request),
+        'summary': stats.dataset_summary(),
+    }
+    return render(request, 'results/drivers.html', context)
+
+
+def driver_detail(request, driver_id):
+    career = stats.driver_career(driver_id)
+    if career is None:
+        raise Http404('Driver not found')
+
+    chart = {
+        'labels': [str(season['year']) for season in career['season_list']],
+        'points': [round(season['weighted_points'], 2) for season in career['season_list']],
+        'podiums': [season['podiums'] for season in career['season_list']],
+        'wins': [season['wins'] for season in career['season_list']],
+        'color': career['color'],
+    }
+
+    context = {
+        'active': 'drivers',
+        'career': career,
+        'chart': chart,
+    }
+    return render(request, 'results/driver_detail.html', context)

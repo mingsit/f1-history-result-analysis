@@ -1,0 +1,23 @@
+<div class="pagination">
+  <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+  <div class="pages">
+    {% if page_obj.has_previous %}
+      <a href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.previous_page_number }}">← Prev</a>
+    {% else %}
+      <span class="disabled">← Prev</span>
+    {% endif %}
+    <form class="page-jump" method="get">
+      {% for key, value in query_params %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      <input type="number" name="page" class="page-input" min="1" max="{{ page_obj.paginator.num_pages }}" value="{{ page_obj.number }}" aria-label="Page number">
+      <button class="page-go" type="submit">Go</button>
+    </form>
+    {% if page_obj.has_next %}
+      <a href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.next_page_number }}">Next →</a>
+    {% else %}
+      <span class="disabled">Next →</span>
+    {% endif %}
+    {% if page_obj.has_next %}
+      <a class="page-last" href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.paginator.num_pages }}">Last »</a>
+    {% endif %}
+  </div>
+</div>

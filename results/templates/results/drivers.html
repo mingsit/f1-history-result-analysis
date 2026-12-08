@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}Drivers · F1 Race Results{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Career totals</p>
+    <h1>Drivers</h1>
+    <p class="sub">{{ total_drivers|num }} drivers have started a world championship race.</p>
+  </div>
+  <a class="btn ghost" href="{% url 'dashboard' %}">Stat leaderboard →</a>
+</div>
+
+<div class="card">
+  <form method="get" class="controls">
+    <div class="field grow">
+      <label for="q">Search</label>
+      <input type="text" name="q" id="q" value="{{ query }}" placeholder="Type to search a driver…" list="driver-options" data-driver-picker="driver-names" autocomplete="off">
+      <datalist id="driver-options"></datalist>
+    </div>
+    <div class="field">
+      <label for="sort">Sort by</label>
+      <select name="sort" id="sort">
+        <option value="wins" {% if sort == 'wins' %}selected{% endif %}>Wins</option>
+        <option value="starts" {% if sort == 'starts' %}selected{% endif %}>Starts</option>
+        <option value="seasons" {% if sort == 'seasons' %}selected{% endif %}>Seasons</option>
+        <option value="points" {% if sort == 'points' %}selected{% endif %}>Points</option>
+        <option value="name" {% if sort == 'name' %}selected{% endif %}>Name</option>
+      </select>
+    </div>
+    <button class="btn" type="submit">Apply</button>
+    <a class="btn ghost" href="{% url 'drivers' %}">Reset</a>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>All drivers</h2>
+      <p>Career totals across every season in the database.</p>
+    </div>
+    <span class="pill">Page {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Driver</th>
+          <th>Representative team</th>
+          <th class="num">Seasons</th>
+          <th class="num">Starts</th>
+          <th class="num">Wins</th>
+          <th class="num">Podiums</th>
+          <th class="num">Points</th>
+          <th>Active</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in page_obj %}
+          <tr>
+            <td>
+              <a class="driver-link" href="{% url 'driver_detail' item.key %}">
+                <span class="number-badge" style="--team-color: {{ item.color }}">{{ item.number|default:'—' }}</span>{{ item.name }}
+              </a>
+            </td>
+            <td class="muted nowrap">{{ item.team_name }}</td>
+            <td class="num">{{ item.seasons }}</td>
+            <td class="num">{{ item.starts|num }}</td>
+            <td class="num">{{ item.wins|num }}</td>
+            <td class="num">{{ item.podiums|num }}</td>
+            <td class="num strong">{{ item.points|num }}</td>
+            <td class="muted nowrap">{{ item.years|year_ranges }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="no-data">No drivers match that search.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    {% include "results/_pagination.html" %}
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ driver_names|json_script:"driver-names" }}
+{% endblock %}

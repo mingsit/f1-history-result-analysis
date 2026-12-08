@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}{{ year }} standings · F1 Race Results{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Season review</p>
+    <h1>{{ year }} championship</h1>
+    <p class="sub">{{ races }} rounds · {{ driver_table|length }} drivers · {{ team_table|length }} teams</p>
+  </div>
+  <form method="get" class="controls">
+    <div class="field">
+      <label for="year">Season</label>
+      <select name="year" id="year" onchange="this.form.submit()">
+        {% for value in years %}
+          <option value="{{ value }}" {% if value == year %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <noscript><button class="btn" type="submit">Go</button></noscript>
+  </form>
+</div>
+
+<div class="notice">
+  <strong>Grand Prix results only.</strong>
+  Sprint and Sprint Qualifying results are not included in these standings.
+</div>
+
+{% if champion %}
+  <div class="champion-card">
+    <div class="champion-main">
+      <div class="champion-avatar" style="--team-color: {{ champion.color }}">{{ champion.number|default:'—' }}</div>
+      <div>
+        <p class="eyebrow" style="margin-bottom: 4px;">Points leader</p>
+        <div class="champion-name">{{ champion.name }}</div>
+        <div class="champion-meta">
+          {{ champion.team_name }}{% if champion.number %} · No. {{ champion.number }}{% endif %} · {{ champion.wins }} win{{ champion.wins|pluralize }} ·
+          {{ champion.podiums }} podium{{ champion.podiums|pluralize }}
+        </div>
+      </div>
+    </div>
+    <div class="champion-points">
+      <strong>{{ champion.points|num }}</strong>
+      <span>Points</span>
+    </div>
+  </div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Championship progression</h2>
+      <p>Cumulative points per round for the top 8 drivers.</p>
+    </div>
+    <span class="pill">{{ year }}</span>
+  </div>
+  {% if chart.labels %}
+    <div class="chart-box">
+      <canvas id="standingsChart" aria-label="Cumulative points chart" role="img"></canvas>
+    </div>
+  {% else %}
+    <div class="no-data">No points data for this season.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Driver standings</h2>
+      <p>Sorted by points, then wins and best finish.</p>
+    </div>
+    {% if champion %}<span class="pill live">Leader: {{ champion.name }}</span>{% endif %}
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="rank">#</th>
+          <th>Driver</th>
+          <th>Team</th>
+          <th class="num">Starts</th>
+          <th class="num">Wins</th>
+          <th class="num">Podiums</th>
+          <th class="num">Best</th>
+          <th class="num">Points</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in driver_table %}
+          <tr {% if forloop.first %}class="champion-row"{% endif %}>
+            <td class="rank {% if item.position <= 3 %}top{% endif %}">{{ item.position }}</td>
+            <td>
+              <a class="driver-link" href="{% url 'driver_detail' item.key %}">
+                <span class="number-badge" style="--team-color: {{ item.color }}">{{ item.number|default:'—' }}</span>{{ item.name }}
+              </a>
+            </td>
+            <td class="muted">{{ item.team_name }}</td>
+            <td class="num">{{ item.starts }}</td>
+            <td class="num">{{ item.wins }}</td>
+            <td class="num">{{ item.podiums }}</td>
+            <td class="num muted">{{ item.best_finish|default:'—' }}</td>
+            <td class="num strong">{{ item.points|num }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="no-data">No results for this season.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Constructor standings</h2>
+      <p>Points summed by team for the season (calculated from driver entries).</p>
+    </div>
+    <span class="pill">{{ team_table|length }} teams</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="rank">#</th>
+          <th>Team</th>
+          <th class="num">Entries</th>
+          <th class="num">Wins</th>
+          <th class="num">Podiums</th>
+          <th class="num">Best</th>
+          <th class="num">Points</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in team_table %}
+          <tr>
+            <td class="rank {% if item.position <= 3 %}top{% endif %}">{{ item.position }}</td>
+            <td>
+              <span class="team-cell">
+                <span class="team-dot" style="--team-color: {{ item.color }}"></span>
+                <span class="strong">{{ item.name }}</span>
+              </span>
+            </td>
+            <td class="num">{{ item.starts }}</td>
+            <td class="num">{{ item.wins }}</td>
+            <td class="num">{{ item.podiums }}</td>
+            <td class="num muted">{{ item.best_finish|default:'—' }}</td>
+            <td class="num strong">{{ item.points|num }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="no-data">No results for this season.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ chart|json_script:"standings-chart-data" }}
+  <script>
+    (function () {
+      var data = JSON.parse(document.getElementById('standings-chart-data').textContent);
+      if (data.labels.length && data.datasets.length) {
+        F1Charts.cumulativeLine('standingsChart', data);
+      }
+    })();
+  </script>
+{% endblock %}

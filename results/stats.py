@@ -1,0 +1,809 @@
+"""Statistics layer.
+
+``get_stat()`` keeps the spirit of the original helper in ``main.py`` but reads
+from the SQL table instead of pickles.  It supports the same three modes
+(win / podium / point), the equal-year weighting option and the averaging /
+threshold options.  A few extra aggregation helpers are used by the UI.
+"""
+from collections import Counter, defaultdict
+from functools import lru_cache
+
+from django.db.models import Max, Min
+
+from . import race_names
+from .models import RaceResult
+
+# Latest Formula 1 points system (25-18-15-12-10-8-6-4-2-1), used for every
+# weighted-point calculation so drivers from different eras are comparable.
+POINT_SYSTEM = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+LATEST_POINTS = {position: points for position, points in enumerate(POINT_SYSTEM, start=1)}
+
+MODES = {
+    'win': 'Wins',
+    'podium': 'Podiums',
+    'point': 'Points (latest system)',
+}
+
+# Used when a historical entry has no team colour in the source data.
+FALLBACK_COLORS = [
+    '#e10600', '#00d2be', '#ff8700', '#1e41ff', '#ffd166', '#9b59b6',
+    '#2ecc71', '#00a1e8', '#f05c7a', '#8e9aaf', '#c0392b', '#16a085',
+]
+
+ROW_FIELDS = (
+    'year', 'round', 'race_name', 'driver_id', 'driver_name', 'driver_number',
+    'team_id', 'team_name', 'team_color', 'position', 'classified_position',
+    'grid_position', 'points', 'status', 'laps', 'time_seconds', 'winning_margin',
+)
+
+
+def _clean_mode(mode):
+    mode = (mode or 'win').lower()
+    aliases = {'wins': 'win', 'podiums': 'podium', 'points': 'point'}
+    mode = aliases.get(mode, mode)
+    if mode not in MODES:
+        raise ValueError('Please enter a valid mode (win/podium/point)')
+    return mode
+
+
+def team_color(color, key=''):
+    """Return a usable CSS colour for a team."""
+    if color:
+        color = str(color).strip()
+        if color and color != 'nan':
+            return color if color.startswith('#') else f'#{color}'
+    seed = sum(ord(c) for c in str(key))
+    return FALLBACK_COLORS[seed % len(FALLBACK_COLORS)]
+
+
+def _rows(year_from=None, year_to=None, team=None, driver=None, years=None):
+    qs = RaceResult.objects.all()
+    if year_from:
+        qs = qs.filter(year__gte=year_from)
+    if year_to:
+        qs = qs.filter(year__lte=year_to)
+    if years:
+        qs = qs.filter(year__in=list(years))
+    if team:
+        qs = qs.filter(team_id=team)
+    if driver:
+        qs = qs.filter(driver_id=driver)
+    return list(qs.order_by('year', 'round', 'position').values(*ROW_FIELDS))
+
+
+def _latest_points(position):
+    """Points under the current 25-18-15-… system (0 outside the top 10)."""
+    if position is None:
+        return 0
+    return LATEST_POINTS.get(position, 0)
+
+
+@lru_cache(maxsize=1)
+def driver_representative_teams():
+    """Pick the team a driver is most associated with.
+
+    Order: most drivers' championships, then wins, podiums, weighted points
+    (latest 25-18-15… system) and finally raw points.  Ties fall back to the
+    team name so the choice is stable between requests.
+    """
+    rows = _rows()
+    team_meta = {}
+    season_points = defaultdict(float)
+    season_team_points = defaultdict(lambda: defaultdict(float))
+
+    for row in rows:
+        team_id = row['team_id']
+        if team_id:
+            meta = team_meta.setdefault(team_id, {'name': '', 'color': ''})
+            if row['team_name']:
+                meta['name'] = row['team_name']
+            if row['team_color']:
+                meta['color'] = row['team_color']
+        if row['driver_id']:
+            points = row['points'] or 0
+            season_points[(row['year'], row['driver_id'])] += points
+            if team_id:
+                season_team_points[(row['year'], row['driver_id'])][team_id] += points
+
+    # Champion of each season, then the team they scored most points with.
+    champion_by_year = {}
+    for (year, driver_id), value in season_points.items():
+        if value <= 0:
+            continue
+        best = champion_by_year.get(year)
+        if best is None or value > best[1]:
+            champion_by_year[year] = (driver_id, value)
+
+    champion_teams = {}
+    for year, (driver_id, _value) in champion_by_year.items():
+        team_points = season_team_points.get((year, driver_id), {})
+        if team_points:
+            champion_teams[(year, driver_id)] = max(team_points, key=team_points.get)
+
+    # One entry per driver/team/race, keeping the best finish (shared drives).
+    entries = {}
+    for row in rows:
+        driver_id, team_id = row['driver_id'], row['team_id']
+        if not driver_id or not team_id:
+            continue
+        race_key = (driver_id, team_id, row['year'], row['round'])
+        entry = entries.get(race_key)
+        if entry is None:
+            entry = {'position': None, 'points': 0.0}
+            entries[race_key] = entry
+        position = row['position']
+        if position is not None and (
+            entry['position'] is None or position < entry['position']
+        ):
+            entry['position'] = position
+        entry['points'] += row['points'] or 0
+
+    totals = defaultdict(lambda: {
+        'titles': 0, 'wins': 0, 'podiums': 0,
+        'weighted_points': 0.0, 'points': 0.0, 'starts': 0,
+    })
+    for (driver_id, team_id, _year, _round), entry in entries.items():
+        item = totals[(driver_id, team_id)]
+        position = entry['position']
+        item['starts'] += 1
+        if position == 1:
+            item['wins'] += 1
+        if position is not None and position <= 3:
+            item['podiums'] += 1
+        item['weighted_points'] += _latest_points(position)
+        item['points'] += entry['points']
+
+    for (year, driver_id), team_id in champion_teams.items():
+        totals[(driver_id, team_id)]['titles'] += 1
+
+    candidates = defaultdict(list)
+    for (driver_id, team_id), item in totals.items():
+        meta = team_meta.get(team_id, {})
+        candidates[driver_id].append({
+            'team_id': team_id,
+            'team_name': meta.get('name') or team_id,
+            'color': team_color(meta.get('color'), team_id),
+            **item,
+        })
+
+    result = {}
+    for driver_id, options in candidates.items():
+        options.sort(key=lambda item: (
+            -item['titles'],
+            -item['wins'],
+            -item['podiums'],
+            -item['weighted_points'],
+            -item['points'],
+            item['team_name'].lower(),
+        ))
+        result[driver_id] = options[0]
+    return result
+
+
+@lru_cache(maxsize=1)
+def driver_numbers():
+    """Most-used racing number per driver, with the latest number breaking ties."""
+    counts = defaultdict(Counter)
+    latest = {}
+    for row in _rows():
+        driver_id = row['driver_id']
+        number = (row['driver_number'] or '').strip()
+        if not driver_id or not number:
+            continue
+        counts[driver_id][number] += 1
+        latest[(driver_id, number)] = (row['year'], row['round'])
+    return {
+        driver_id: max(
+            counter,
+            key=lambda number: (counter[number], latest[(driver_id, number)]),
+        )
+        for driver_id, counter in counts.items()
+    }
+
+
+@lru_cache(maxsize=32)
+def _rounds_by_year(year_from=None, year_to=None):
+    """Number of rounds per season.
+
+    ``max(round)`` is used so cancelled rounds (that have no result rows) still
+    count towards the season length, matching the original implementation.
+    """
+    qs = RaceResult.objects.all()
+    if year_from:
+        qs = qs.filter(year__gte=year_from)
+    if year_to:
+        qs = qs.filter(year__lte=year_to)
+    return {
+        row['year']: row['max_round']
+        for row in qs.values('year').annotate(max_round=Max('round'))
+    }
+
+
+@lru_cache(maxsize=128)
+def get_stat(mode='win', year_from=None, year_to=None, equal_year_weight=False,
+             average=False, average_threshold=1, group_by='driver', limit=None,
+             team=None):
+    """Aggregate a race statistic per driver (or per team).
+
+    Parameters mirror the original ``get_stat``:
+
+    * ``equal_year_weight`` -- False: every race counts equally; True: every
+      season counts equally (each race is worth ``1 / rounds_in_season``).
+    * ``average`` -- divide the total by active seasons (equal-year mode) or
+      active races (race mode).
+    * ``average_threshold`` -- drop drivers/teams with fewer than this many
+      seasons/races when averaging.
+    * ``group_by`` -- 'driver' or 'team'.
+    """
+    mode = _clean_mode(mode)
+    group_by = 'team' if str(group_by).lower() == 'team' else 'driver'
+    rows = _rows(year_from=year_from, year_to=year_to, team=team)
+    rounds_by_year = _rounds_by_year(year_from, year_to)
+    rep_teams = driver_representative_teams()
+    numbers = driver_numbers()
+
+    races = {}
+    for row in rows:
+        key = row['team_id'] if group_by == 'team' else row['driver_id']
+        if not key:
+            continue
+        race_key = (key, row['year'], row['round'])
+        entry = races.get(race_key)
+        if entry is None:
+            entry = {
+                'best_position': None,
+                'points': 0.0,
+                'year': row['year'],
+                'round': row['round'],
+                'key': key,
+                'name': row['driver_name'] if group_by == 'driver' else row['team_name'],
+                'team_name': row['team_name'],
+                'color': row['team_color'],
+            }
+            races[race_key] = entry
+        if row['position'] is not None:
+            if entry['best_position'] is None or row['position'] < entry['best_position']:
+                entry['best_position'] = row['position']
+        entry['points'] += row['points'] or 0
+        # Keep the most recent labels for display.
+        if (row['year'], row['round']) >= (entry['year'], entry['round']):
+            entry['year'] = row['year']
+            entry['round'] = row['round']
+            entry['name'] = row['driver_name'] if group_by == 'driver' else row['team_name']
+            entry['team_name'] = row['team_name']
+            if row['team_color']:
+                entry['color'] = row['team_color']
+
+    totals = defaultdict(float)
+    starts = defaultdict(int)
+    wins = defaultdict(int)
+    podiums = defaultdict(int)
+    points = defaultdict(float)
+    weighted_points = defaultdict(float)
+    active_years = defaultdict(set)
+    active_rounds = defaultdict(set)
+    meta = {}
+
+    for entry in races.values():
+        key = entry['key']
+        pos = entry['best_position']
+        year = entry['year']
+        multiplier = 1.0
+        if equal_year_weight:
+            rounds = rounds_by_year.get(year) or 1
+            multiplier = 1.0 / rounds
+
+        if mode == 'win' and pos == 1:
+            totals[key] += multiplier
+        elif mode == 'podium' and pos is not None and pos <= 3:
+            totals[key] += multiplier
+        elif mode == 'point' and pos is not None and pos <= 10:
+            totals[key] += POINT_SYSTEM[pos - 1] * (multiplier / POINT_SYSTEM[0])
+
+        starts[key] += 1
+        if pos == 1:
+            wins[key] += 1
+        if pos is not None and pos <= 3:
+            podiums[key] += 1
+        points[key] += entry['points']
+        weighted_points[key] += _latest_points(pos)
+        active_years[key].add(year)
+        active_rounds[key].add((year, entry['round']))
+        previous = meta.get(key)
+        meta[key] = {
+            'name': entry['name'],
+            'team_name': entry['team_name'],
+            'color': (
+                team_color(entry['color'], key)
+                if entry['color']
+                else (previous['color'] if previous else team_color('', key))
+            ),
+            'key': key,
+        }
+
+    if group_by == 'driver':
+        for key in meta:
+            representative = rep_teams.get(key)
+            if representative:
+                meta[key]['team_name'] = representative['team_name']
+                meta[key]['color'] = representative['color']
+
+    items = []
+    for key, value in totals.items():
+        if average:
+            divisor = len(active_years[key]) if equal_year_weight else len(active_rounds[key])
+            if divisor < average_threshold:
+                continue
+            value = value / divisor
+
+        info = meta[key]
+        items.append({
+            'key': key,
+            'name': info['name'] or key,
+            'team_name': info['team_name'] or '',
+            'color': info['color'],
+            'value': value,
+            'starts': starts[key],
+            'wins': wins[key],
+            'podiums': podiums[key],
+            'points': points[key],
+            'weighted_points': weighted_points[key],
+            'number': numbers.get(key, '') if group_by == 'driver' else '',
+            'seasons': len(active_years[key]),
+            'years': sorted(active_years[key]),
+            'first_year': min(active_years[key]),
+            'last_year': max(active_years[key]),
+        })
+
+    items.sort(key=lambda item: (-item['value'], -item['wins'], -item['points'], item['name']))
+    for index, item in enumerate(items, start=1):
+        item['rank'] = index
+
+    if limit:
+        items = items[:limit]
+    return items
+
+
+def _season_entries(year, group_by='driver'):
+    """Return per-entity season totals for one year."""
+    rows = _rows(year_from=year, year_to=year)
+    group_by = 'team' if str(group_by).lower() == 'team' else 'driver'
+
+    races = {}
+    for row in rows:
+        key = row['team_id'] if group_by == 'team' else row['driver_id']
+        if not key:
+            continue
+        race_key = (key, row['round'])
+        entry = races.get(race_key)
+        if entry is None:
+            entry = {
+                'key': key,
+                'round': row['round'],
+                'best_position': None,
+                'points': 0.0,
+                'name': row['driver_name'] if group_by == 'driver' else row['team_name'],
+                'team_name': row['team_name'],
+                'color': row['team_color'],
+                'numbers': Counter(),
+                'latest_number': '',
+            }
+            races[race_key] = entry
+        if row['position'] is not None and (
+            entry['best_position'] is None or row['position'] < entry['best_position']
+        ):
+            entry['best_position'] = row['position']
+        entry['points'] += row['points'] or 0
+        number = (row['driver_number'] or '').strip()
+        if group_by == 'driver' and number:
+            entry['numbers'][number] += 1
+            entry['latest_number'] = number
+        entry['name'] = row['driver_name'] if group_by == 'driver' else row['team_name']
+        entry['team_name'] = row['team_name']
+        if row['team_color']:
+            entry['color'] = row['team_color']
+
+    totals = {}
+    for entry in races.values():
+        key = entry['key']
+        item = totals.get(key)
+        if item is None:
+            item = {
+                'key': key,
+                'name': entry['name'] or key,
+                'team_name': entry['team_name'] or '',
+                'color': team_color(entry['color'], key),
+                'points': 0.0,
+                'wins': 0,
+                'podiums': 0,
+                'starts': 0,
+                'best_finish': None,
+                'numbers': Counter(),
+                'latest_number': '',
+            }
+            totals[key] = item
+        item['points'] += entry['points']
+        item['starts'] += 1
+        item['numbers'].update(entry['numbers'])
+        if entry['latest_number']:
+            item['latest_number'] = entry['latest_number']
+        pos = entry['best_position']
+        if pos == 1:
+            item['wins'] += 1
+        if pos is not None and pos <= 3:
+            item['podiums'] += 1
+        if pos is not None and (item['best_finish'] is None or pos < item['best_finish']):
+            item['best_finish'] = pos
+        item['name'] = entry['name'] or item['name']
+        item['team_name'] = entry['team_name'] or item['team_name']
+        if entry['color']:
+            item['color'] = team_color(entry['color'], key)
+
+    items = list(totals.values())
+    for item in items:
+        counter = item.pop('numbers')
+        latest_number = item.pop('latest_number')
+        if group_by == 'driver' and counter:
+            # Season pages show the number used during that season, with the
+            # latest round breaking ties when a driver changed numbers.
+            item['number'] = max(
+                counter,
+                key=lambda number: (counter[number], number == latest_number),
+            )
+        else:
+            item['number'] = ''
+    items.sort(key=lambda item: (
+        -item['points'], -item['wins'], item['best_finish'] or 99, item['name']
+    ))
+    for index, item in enumerate(items, start=1):
+        item['position'] = index
+    return items
+
+
+@lru_cache(maxsize=64)
+def season_standings(year):
+    return _season_entries(year, 'driver')
+
+
+@lru_cache(maxsize=64)
+def constructor_standings(year):
+    return _season_entries(year, 'team')
+
+
+@lru_cache(maxsize=32)
+def season_cumulative_points(year, top_n=8):
+    """Cumulative points per round for the top drivers of a season."""
+    standings = season_standings(year)[:top_n]
+    rows = _rows(year_from=year, year_to=year)
+    rounds = sorted({row['round'] for row in rows})
+    points = defaultdict(float)  # (driver, round) -> points
+    for row in rows:
+        points[(row['driver_id'], row['round'])] += row['points'] or 0
+
+    datasets = []
+    used_colors = set()
+    spare_colors = ['#ffd166', '#39d98a', '#c9d1e0', '#9b59b6', '#f05c7a', '#00a1e8', '#d08a5a', '#8e9aaf']
+    for standing in standings:
+        color = standing['color']
+        if color.lower() in used_colors:
+            color = next(
+                (candidate for candidate in spare_colors if candidate.lower() not in used_colors),
+                color,
+            )
+        used_colors.add(color.lower())
+        running = 0.0
+        data = []
+        for round_number in rounds:
+            running += points.get((standing['key'], round_number), 0.0)
+            data.append(round(running, 2))
+        datasets.append({
+            'label': standing['name'],
+            'color': color,
+            'data': data,
+        })
+    return {
+        'labels': [f'R{round_number}' for round_number in rounds],
+        'datasets': datasets,
+    }
+
+
+@lru_cache(maxsize=64)
+def driver_career(driver_id):
+    """Career summary + season-by-season breakdown for one driver."""
+    rows = _rows(driver=driver_id)
+    if not rows:
+        return None
+
+    active_years = {row['year'] for row in rows}
+    all_rows = _rows(years=sorted(active_years))
+
+    # Season points for every driver, used for championship positions.
+    season_points = defaultdict(float)
+    for row in all_rows:
+        season_points[(row['year'], row['driver_id'])] += row['points'] or 0
+    leaders = {}
+    for (year, _driver), value in season_points.items():
+        leaders[year] = max(leaders.get(year, 0.0), value)
+    year_positions = {}
+    for year in active_years:
+        ordered = sorted(
+            ((key[1], value) for key, value in season_points.items() if key[0] == year),
+            key=lambda pair: -pair[1],
+        )
+        position = 0
+        previous_value = None
+        for index, (key, value) in enumerate(ordered, start=1):
+            if value != previous_value:
+                position = index
+                previous_value = value
+            year_positions[(year, key)] = position
+
+    seasons = {}
+    for row in rows:
+        season = seasons.get(row['year'])
+        if season is None:
+            season = {
+                'year': row['year'],
+                'team_name': row['team_name'] or '',
+                'color': team_color(row['team_color'], row['team_id']),
+                'starts': 0,
+                'wins': 0,
+                'podiums': 0,
+                'points': 0.0,
+                'rounds': set(),
+                'round_positions': {},
+                'best_finish': None,
+            }
+            seasons[row['year']] = season
+        season['rounds'].add(row['round'])
+        season['points'] += row['points'] or 0
+        if row['position'] is not None:
+            best = season['round_positions'].get(row['round'])
+            if best is None or row['position'] < best:
+                season['round_positions'][row['round']] = row['position']
+        if row['position'] == 1:
+            season['wins'] += 1
+        if row['position'] is not None and row['position'] <= 3:
+            season['podiums'] += 1
+        if row['position'] is not None and (
+            season['best_finish'] is None or row['position'] < season['best_finish']
+        ):
+            season['best_finish'] = row['position']
+        season['team_name'] = row['team_name'] or season['team_name']
+        if row['team_color']:
+            season['color'] = team_color(row['team_color'], row['team_id'])
+
+    season_list = []
+    for year in sorted(seasons):
+        season = seasons[year]
+        season['starts'] = len(season['rounds'])
+        season['weighted_points'] = sum(
+            _latest_points(position)
+            for position in season['round_positions'].values()
+        )
+        season['position'] = year_positions.get((year, driver_id))
+        season.pop('rounds', None)
+        season.pop('round_positions', None)
+        season_list.append(season)
+
+    latest = max(rows, key=lambda row: (row['year'], row['round']))
+    latest_color = next(
+        (row['team_color'] for row in reversed(rows) if row['team_color']),
+        '',
+    )
+    representative = driver_representative_teams().get(driver_id, {})
+    latest_year = max(active_years)
+
+    latest_by_round = {}
+    latest_number_counts = Counter()
+    latest_number = ''
+    latest_number_round = -1
+    for row in rows:
+        if row['year'] != latest_year:
+            continue
+        number = (row['driver_number'] or '').strip()
+        if number:
+            latest_number_counts[number] += 1
+            if row['round'] > latest_number_round:
+                latest_number_round = row['round']
+                latest_number = number
+        previous = latest_by_round.get(row['round'])
+        if previous is None or (
+            row['position'] is not None
+            and (previous['position'] is None or row['position'] < previous['position'])
+        ):
+            latest_by_round[row['round']] = row
+    if latest_number_counts:
+        latest_number = max(
+            latest_number_counts,
+            key=lambda value: (
+                latest_number_counts[value],
+                value == latest_number,
+            ),
+        )
+    latest_results = []
+    for round_number in sorted(latest_by_round):
+        row = latest_by_round[round_number]
+        latest_results.append({
+            'round': round_number,
+            'race_name': row['race_name'] or f'Round {round_number}',
+            'team_name': row['team_name'] or '',
+            'grid_position': row['grid_position'],
+            'position': row['position'],
+            'classified_position': row['classified_position'],
+            'points': row['points'] or 0.0,
+            'status': row['status'] or '',
+            'time_seconds': row['time_seconds'],
+            'winning_margin': row['winning_margin'],
+        })
+
+    starts = sum(season['starts'] for season in season_list)
+    wins = sum(season['wins'] for season in season_list)
+    podiums = sum(season['podiums'] for season in season_list)
+    points = sum(season['points'] for season in season_list)
+    championships = sum(
+        1 for season in season_list
+        if season_points.get((season['year'], driver_id), 0) == leaders.get(season['year'], -1)
+        and leaders.get(season['year'], 0) > 0
+    )
+    title_years = [
+        season['year'] for season in season_list
+        if season['position'] == 1 and season['points'] > 0
+    ]
+    best_finish = min(
+        (season['best_finish'] for season in season_list if season['best_finish']),
+        default=None,
+    )
+
+    return {
+        'driver_id': driver_id,
+        'name': latest['driver_name'],
+        'number': latest_number,
+        'team_name': representative.get('team_name') or latest['team_name'] or '',
+        'color': representative.get('color') or team_color(latest_color, latest['team_id']),
+        'first_year': min(active_years),
+        'last_year': latest_year,
+        'years': sorted(active_years),
+        'latest_year': latest_year,
+        'latest_results': latest_results,
+        'seasons': len(season_list),
+        'starts': starts,
+        'wins': wins,
+        'podiums': podiums,
+        'points': points,
+        'championships': championships,
+        'title_years': title_years,
+        'best_finish': best_finish,
+        'season_list': season_list,
+    }
+
+
+@lru_cache(maxsize=4)
+def entity_directory(group_by='driver'):
+    """Every driver (or team) with career totals, including zero-win entries."""
+    group_by = 'team' if str(group_by).lower() == 'team' else 'driver'
+    rows = _rows()
+
+    races = {}
+    for row in rows:
+        key = row['team_id'] if group_by == 'team' else row['driver_id']
+        if not key:
+            continue
+        race_key = (key, row['year'], row['round'])
+        entry = races.get(race_key)
+        if entry is None:
+            entry = {
+                'key': key,
+                'year': row['year'],
+                'round': row['round'],
+                'best_position': None,
+                'points': 0.0,
+                'name': row['driver_name'] if group_by == 'driver' else row['team_name'],
+                'team_name': row['team_name'],
+                'color': row['team_color'],
+            }
+            races[race_key] = entry
+        if row['position'] is not None and (
+            entry['best_position'] is None or row['position'] < entry['best_position']
+        ):
+            entry['best_position'] = row['position']
+        entry['points'] += row['points'] or 0
+        entry['name'] = row['driver_name'] if group_by == 'driver' else row['team_name']
+        entry['team_name'] = row['team_name']
+        if row['team_color']:
+            entry['color'] = row['team_color']
+
+    items = {}
+    for entry in races.values():
+        key = entry['key']
+        item = items.get(key)
+        if item is None:
+            item = {
+                'key': key,
+                'name': entry['name'] or key,
+                'team_name': entry['team_name'] or '',
+                'color': team_color(entry['color'], key),
+                'starts': 0,
+                'wins': 0,
+                'podiums': 0,
+                'points': 0.0,
+                'weighted_points': 0.0,
+                'seasons': set(),
+                'first_year': entry['year'],
+                'last_year': entry['year'],
+            }
+            items[key] = item
+        item['starts'] += 1
+        pos = entry['best_position']
+        if pos == 1:
+            item['wins'] += 1
+        if pos is not None and pos <= 3:
+            item['podiums'] += 1
+        item['points'] += entry['points']
+        item['weighted_points'] += _latest_points(pos)
+        item['seasons'].add(entry['year'])
+        item['first_year'] = min(item['first_year'], entry['year'])
+        item['last_year'] = max(item['last_year'], entry['year'])
+        item['name'] = entry['name'] or item['name']
+        item['team_name'] = entry['team_name'] or item['team_name']
+        if entry['color']:
+            item['color'] = team_color(entry['color'], key)
+
+    result = []
+    for item in items.values():
+        item['years'] = sorted(item['seasons'])
+        item['seasons'] = len(item['seasons'])
+        result.append(item)
+
+    if group_by == 'driver':
+        representative = driver_representative_teams()
+        numbers = driver_numbers()
+        for item in result:
+            team = representative.get(item['key'])
+            if team:
+                item['team_name'] = team['team_name']
+                item['color'] = team['color']
+            item['number'] = numbers.get(item['key'], '')
+    else:
+        for item in result:
+            item['number'] = ''
+
+    result.sort(key=lambda item: (-item['wins'], -item['starts'], item['name']))
+    for index, item in enumerate(result, start=1):
+        item['rank'] = index
+    return result
+
+
+def clear_cache():
+    """Called after importing data so the UI reflects the new table."""
+    for func in (
+        _rounds_by_year, get_stat, season_standings, constructor_standings,
+        season_cumulative_points, driver_career, available_years,
+        dataset_summary, entity_directory, driver_representative_teams,
+        driver_numbers,
+    ):
+        func.cache_clear()
+    race_names.clear_cache()
+
+
+@lru_cache(maxsize=1)
+def available_years():
+    return list(
+        RaceResult.objects.values_list('year', flat=True)
+        .distinct()
+        .order_by('-year')
+    )
+
+
+@lru_cache(maxsize=1)
+def dataset_summary():
+    bounds = RaceResult.objects.aggregate(min_year=Min('year'), max_year=Max('year'))
+    return {
+        'min_year': bounds['min_year'],
+        'max_year': bounds['max_year'],
+        'seasons': RaceResult.objects.values('year').distinct().count(),
+        'races': RaceResult.objects.values('year', 'round').distinct().count(),
+        'drivers': RaceResult.objects.values('driver_id').distinct().count(),
+        'teams': RaceResult.objects.values('team_id').distinct().count(),
+        'results': RaceResult.objects.count(),
+    }
