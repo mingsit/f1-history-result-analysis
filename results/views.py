@@ -159,6 +159,18 @@ def results_list(request):
     if query:
         qs = qs.filter(driver_search__icontains=normalize_text(query))
 
+    race_names = sorted(
+        {
+            name
+            for name in RaceResult.objects.exclude(race_name='').values_list('race_name', flat=True)
+        }
+    )
+    race = (request.GET.get('race') or '').strip()
+    if race:
+        needle = normalize_text(race)
+        matched_races = [name for name in race_names if needle in normalize_text(name)]
+        qs = qs.filter(race_name__in=matched_races)
+
     grid = _as_int(request.GET.get('grid'))
     if grid is not None and grid < 1:
         grid = None
@@ -185,7 +197,7 @@ def results_list(request):
         margin_op = ''
 
     qs = qs.order_by(
-        '-year', 'round', F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
+        '-year', '-round', F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
     )
 
     paginator = Paginator(qs, PAGE_SIZE)
@@ -207,12 +219,14 @@ def results_list(request):
         'years': stats.available_years(),
         'teams': teams,
         'driver_names': driver_names,
+        'race_names': race_names,
         'year': year,
         'round': round_number,
         'team': team,
         'driver': driver,
         'driver_name': driver_name,
         'query': query,
+        'race': race,
         'grid': grid,
         'finish': finish,
         'margin_op': margin_op,

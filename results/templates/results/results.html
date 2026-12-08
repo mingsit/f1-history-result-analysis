@@ -37,10 +37,6 @@
       <label for="round">Round</label>
       <input type="number" name="round" id="round" min="1" value="{{ round|default_if_none:'' }}" placeholder="Any">
     </div>
-    <div class="field narrow">
-      <label for="grid">Grid position</label>
-      <input type="number" name="grid" id="grid" min="1" value="{{ grid|default_if_none:'' }}" placeholder="Any">
-    </div>
     <div class="field">
       <label for="finish">Finish</label>
       <select name="finish" id="finish">
@@ -53,9 +49,18 @@
     <button class="btn" type="submit">Filter</button>
     <a class="btn ghost" href="{% url 'results' %}">Reset</a>
 
-    <details class="advanced-filter" {% if team or margin_op %}open{% endif %}>
+    <details class="advanced-filter" {% if team or margin_op or grid or race %}open{% endif %}>
       <summary>Advanced filters</summary>
       <div class="controls advanced-controls">
+        <div class="field grow">
+          <label for="race">Race name</label>
+          <input type="text" name="race" id="race" value="{{ race }}" placeholder="Type to filter a race…" list="race-options" data-filter-picker="race-names" autocomplete="off">
+          <datalist id="race-options"></datalist>
+        </div>
+        <div class="field narrow">
+          <label for="grid">Grid position</label>
+          <input type="number" name="grid" id="grid" min="1" value="{{ grid|default_if_none:'' }}" placeholder="Any">
+        </div>
         <div class="field">
           <label for="team">Team</label>
           <select name="team" id="team">
@@ -91,7 +96,7 @@
   <div class="card-head">
     <div>
       <h2>Classifications</h2>
-      <p>Newest seasons first, then round, then finishing position. Click a race name to open the full classification.</p>
+      <p>Newest seasons and rounds first, then finishing position. Click a race name to open the full classification.</p>
     </div>
     <span class="pill">{{ total_results|num }} rows</span>
   </div>
@@ -161,6 +166,7 @@
 
 {% block scripts %}
   {{ driver_names|json_script:"driver-names" }}
+  {{ race_names|json_script:"race-names" }}
   <script>
     (function () {
       var marginOp = document.getElementById('margin_op');

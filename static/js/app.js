@@ -16,7 +16,8 @@
 
   function attach(input) {
     var list = document.getElementById(input.getAttribute('list'));
-    var dataElement = document.getElementById(input.getAttribute('data-driver-picker'));
+    var dataId = input.getAttribute('data-driver-picker') || input.getAttribute('data-filter-picker');
+    var dataElement = dataId ? document.getElementById(dataId) : null;
     if (!list || !dataElement) {
       return;
     }
@@ -57,7 +58,7 @@
   }
 
   function init() {
-    var inputs = document.querySelectorAll('[data-driver-picker]');
+    var inputs = document.querySelectorAll('[data-driver-picker], [data-filter-picker]');
     for (var index = 0; index < inputs.length; index += 1) {
       attach(inputs[index]);
     }

@@ -24,11 +24,12 @@ and a re-implementation of the original `get_stat()` idea.
 * **Seasons** — driver and constructor standings, per-season racing-number
   icons, and a cumulative points chart. Sprint and Sprint Qualifying results
   are excluded.
-* **Results** — newest seasons first, then round, then finishing position, with
-  season, round, grid-position and finish filters. Team and winning-margin
-  filters live under **Advanced filters** (the seconds box appears only when a
-  margin is chosen). Driver search suggests canonical names after three typed
-  letters, and every table can jump to a typed page number or the last page.
+* **Results** — newest seasons first, then rounds (descending), then finishing
+  position, with season, round and finish filters. Race name, grid position,
+  team and winning-margin filters live under **Advanced filters** (the seconds
+  box appears only when a margin is chosen). Driver and race-name pickers
+  suggest matches after three typed letters, and every table can jump to a
+  typed page number or the last page.
 * **Race pages** — the Grand Prix name, full classification, laps, time, gap and
   winning margin. The winner's race time is rounded to the nearest second.
 * **Driver profiles** — career totals, season-by-season table (WDC position)
