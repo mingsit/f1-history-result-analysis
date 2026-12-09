@@ -124,6 +124,10 @@
 
     var options = baseOptions();
     options.indexAxis = 'y';
+    // 'index' mode defaults to the x axis. On a horizontal bar chart that picks
+    // the row whose bar centre is nearest horizontally, so hovering one driver
+    // can report a different one. Match on the y axis to follow the hovered row.
+    options.interaction = { mode: 'index', axis: 'y', intersect: false };
     options.plugins.tooltip.callbacks = {
       label: function (context) {
         return ' ' + numberFormat.format(context.parsed.x) + (data.suffix || ' ' + (data.label || ''));
