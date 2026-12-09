@@ -164,7 +164,5 @@ main.py                   original collection / stats script (untouched)
   results cover Grand Prix classifications only; the seasons page says so.
 * The winning margin is the P2 gap to the winner and is left blank when that gap
   is unknown (e.g. some 1950s classifications).
-* 2023 round 8 was cancelled and has no rows; all other rounds in the dumps are
-  imported.
 * The 1950s shared-car entries are stored separately per driver, matching the
   historical classification.
