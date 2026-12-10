@@ -8,12 +8,12 @@
   <div>
     <p class="eyebrow">Season review</p>
     <h1>{{ year }} championship</h1>
-    <p class="sub">{{ races }} rounds · {{ driver_table|length }} drivers · {{ team_table|length }} teams</p>
+    <p class="sub">{{ races }} rounds · {{ driver_table|length }} drivers</p>
   </div>
-  <form method="get" class="controls">
+  <form method="get" class="controls" id="standings-form" data-ajax-main="1">
     <div class="field">
       <label for="year">Season</label>
-      <select name="year" id="year" onchange="this.form.submit()">
+      <select name="year" id="year" onchange="this.form.requestSubmit()">
         {% for value in years %}
           <option value="{{ value }}" {% if value == year %}selected{% endif %}>{{ value }}</option>
         {% endfor %}
@@ -33,7 +33,7 @@
     <div class="champion-main">
       <div class="champion-avatar" style="--team-color: {{ champion.color }}">{{ champion.number|default:'—' }}</div>
       <div>
-        <p class="eyebrow" style="margin-bottom: 4px;">Points leader</p>
+        <p class="eyebrow" style="margin-bottom: 4px;">{% if season_finished %}Champion{% else %}Points leader{% endif %}</p>
         <div class="champion-name">{{ champion.name }}</div>
         <div class="champion-meta">
           {{ champion.team_name }}{% if champion.number %} · No. {{ champion.number }}{% endif %} · {{ champion.wins }} win{{ champion.wins|pluralize }} ·
@@ -46,6 +46,13 @@
       <span>Points</span>
     </div>
   </div>
+  {% if wdc_mismatch and actual_wdc %}
+    <div class="notice" style="margin-top: 12px;">
+      <strong>Official WDC:</strong> {{ actual_wdc.name }}.
+      The table above reflects the imported race results, so the standings leader differs from the
+      official Drivers' Championship.
+    </div>
+  {% endif %}
 {% endif %}
 
 <div class="card">
@@ -70,7 +77,7 @@
     <div>
       <h2>Driver standings</h2>
     </div>
-    {% if champion %}<span class="pill live">Leader: {{ champion.name }}</span>{% endif %}
+    {% if champion %}<span class="pill live">{% if season_finished %}Champion{% else %}Leader{% endif %}: {{ champion.name }}</span>{% endif %}
   </div>
   <div class="table-wrap">
     <table class="data-table">
@@ -110,60 +117,20 @@
   </div>
 </div>
 
-<div class="card">
-  <div class="card-head">
-    <div>
-      <h2>Constructor standings</h2>
-      <p>Points summed by team for the season (calculated from driver entries).</p>
-    </div>
-    <span class="pill">{{ team_table|length }} teams</span>
-  </div>
-  <div class="table-wrap">
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th class="rank">#</th>
-          <th>Team</th>
-          <th class="num">Entries</th>
-          <th class="num">Wins</th>
-          <th class="num">Podiums</th>
-          <th class="num">Best</th>
-          <th class="num">Points</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for item in team_table %}
-          <tr>
-            <td class="rank {% if item.position <= 3 %}top{% endif %}">{{ item.position }}</td>
-            <td>
-              <span class="team-cell">
-                <span class="team-dot" style="--team-color: {{ item.color }}"></span>
-                <span class="strong">{{ item.name }}</span>
-              </span>
-            </td>
-            <td class="num">{{ item.starts }}</td>
-            <td class="num">{{ item.wins }}</td>
-            <td class="num">{{ item.podiums }}</td>
-            <td class="num muted">{{ item.best_finish|default:'—' }}</td>
-            <td class="num strong">{{ item.points|num }}</td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="7" class="no-data">No results for this season.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
   {{ chart|json_script:"standings-chart-data" }}
   <script>
     (function () {
-      var data = JSON.parse(document.getElementById('standings-chart-data').textContent);
-      if (data.labels.length && data.datasets.length) {
-        F1Charts.cumulativeLine('standingsChart', data);
+      function draw() {
+        var el = document.getElementById('standings-chart-data');
+        if (!el) return;
+        var data = JSON.parse(el.textContent);
+        if (data.labels.length && data.datasets && data.datasets.length && window.F1Charts) { F1Charts.cumulativeLine('standingsChart', data); }
       }
+      draw();
+      window.F1ReinitPage = draw;
     })();
   </script>
 {% endblock %}

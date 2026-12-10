@@ -320,7 +320,84 @@ input:focus, select:focus {
   box-shadow: 0 0 0 3px rgba(225, 6, 0, 0.15);
 }
 
-select { cursor: pointer; }
+select,
+input[data-filter-picker],
+input[data-driver-picker] {
+  cursor: pointer;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M5 7.5L10 12.5L15 7.5' stroke='%239ca3af' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+}
+
+select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+input[data-filter-picker],
+input[data-driver-picker] {
+  cursor: text;
+}
+
+input[data-filter-picker]::-webkit-calendar-picker-indicator,
+input[data-driver-picker]::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.combo-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.combo-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  padding: 4px;
+}
+
+.combo-menu[hidden] { display: none !important; }
+
+.combo-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.combo-option:hover,
+.combo-option.active {
+  background: rgba(225, 6, 0, 0.14);
+  color: #fff;
+}
+
+.combo-empty {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 
 .checkbox {
   flex-direction: row;
@@ -396,6 +473,65 @@ select { cursor: pointer; }
 .advanced-filter > summary::before { content: '+ '; color: var(--accent); }
 .advanced-filter[open] > summary::before { content: '− '; }
 .advanced-controls { margin-top: 12px; }
+
+/* ---------- More charts ---------- */
+.more-charts {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border);
+}
+
+.more-charts > summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  list-style: none;
+}
+
+.more-charts > summary::-webkit-details-marker { display: none; }
+.more-charts > summary::before { content: '+ '; color: var(--accent); }
+.more-charts[open] > summary::before { content: '− '; }
+
+.more-charts-body { margin-top: 16px; }
+
+.more-charts-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.more-charts-head h3 { font-size: 15px; font-weight: 700; }
+.more-charts-head p { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+
+.inline-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sort-head {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.sort-head:hover { color: var(--text); }
+.sort-head.active { color: var(--accent); }
+.sort-head.active::after { content: ' ?'; font-size: 10px; }
+
 
 .notice {
   margin-bottom: 18px;
@@ -708,4 +844,22 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
   .field, .field.narrow { min-width: 0; flex: 1 1 130px; max-width: none; }
   .controls .btn { flex: 1 1 100%; }
   .chart-box { height: 300px; }
+}
+
+.wdc-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(225, 6, 0, 0.16);
+  color: #ffb3ae;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
+
+.wdc-flag.ghost {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
 }

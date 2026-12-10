@@ -107,6 +107,29 @@ def dashboard(request):
     }
     chart_height = max(320, len(chart_items) * 30)
 
+    top_driver_ids = [item['key'] for item in chart_items]
+    trend = stats.season_metric_totals(year_from, year_to, driver_ids=top_driver_ids)
+    trend.update({
+        'mode': mode,
+        'metric': {
+            'win': 'Wins',
+            'podium': 'Podiums',
+            'point': 'Adjusted points',
+        }[mode],
+        'unit': {
+            'win': ' wins',
+            'podium': ' podiums',
+            'point': ' adjusted pts',
+        }[mode],
+        'color': {
+            'win': '#ffd166',
+            'podium': '#39d98a',
+            'point': '#8ec5ff',
+        }[mode],
+        'window': 20,
+        'driver_count': len(top_driver_ids),
+    })
+
     context = {
         'active': 'dashboard',
         'summary': summary,
@@ -125,6 +148,7 @@ def dashboard(request):
         'total_entities': len(all_items),
         'chart': chart,
         'chart_height': chart_height,
+        'trend': trend,
     }
     return render(request, 'results/dashboard.html', context)
 
@@ -146,6 +170,12 @@ def results_list(request):
 
     driver = request.GET.get('driver') or ''
     driver_name = ''
+    query = (request.GET.get('q') or '').strip()
+    if query:
+        # A typed driver search supersedes an exact driver filter (for example
+        # when arriving from a driver page) so the two filters don't stack and
+        # hide the results for the driver the user just searched for.
+        driver = ''
     if driver:
         qs = qs.filter(driver_id=driver)
         driver_name = (
@@ -155,7 +185,6 @@ def results_list(request):
             or driver
         )
 
-    query = (request.GET.get('q') or '').strip()
     if query:
         qs = qs.filter(driver_search__icontains=normalize_text(query))
 
@@ -212,6 +241,8 @@ def results_list(request):
         {item['name'] for item in stats.entity_directory(group_by='driver')}
     )
 
+    team_name = next((item['name'] for item in teams if item['id'] == team), team)
+
     context = {
         'active': 'results',
         'page_obj': page_obj,
@@ -223,6 +254,7 @@ def results_list(request):
         'year': year,
         'round': round_number,
         'team': team,
+        'team_name': team_name,
         'driver': driver,
         'driver_name': driver_name,
         'query': query,
@@ -280,23 +312,31 @@ def standings(request):
         year = years[0]
 
     driver_table = stats.season_standings(year)
-    team_table = stats.constructor_standings(year)
     chart = stats.season_cumulative_points(year, top_n=8)
     races = (
         RaceResult.objects.filter(year=year).values('year', 'round').distinct().count()
     )
     champion = driver_table[0] if driver_table else None
+    latest_year = years[0] if years else year
+    actual_wdc = stats.actual_wdc(year)
+    champion_is_wdc = stats.is_actual_wdc(year, champion['name']) if champion else False
+    season_finished = year < latest_year or champion_is_wdc
+    wdc_mismatch = bool(
+        champion and actual_wdc and year < latest_year and not champion_is_wdc
+    )
 
     context = {
         'active': 'standings',
         'years': years,
         'year': year,
         'driver_table': driver_table,
-        'team_table': team_table,
         'chart': chart,
         'races': races,
         'champion': champion,
         'max_points': champion['points'] if champion else 0,
+        'season_finished': season_finished,
+        'actual_wdc': actual_wdc,
+        'wdc_mismatch': wdc_mismatch,
     }
     return render(request, 'results/standings.html', context)
 
@@ -316,6 +356,7 @@ def drivers_list(request):
     sort = request.GET.get('sort', 'wins')
     sorters = {
         'wins': lambda item: (-item['wins'], item['name']),
+        'podiums': lambda item: (-item['podiums'], -item['wins'], item['name']),
         'starts': lambda item: (-item['starts'], item['name']),
         'points': lambda item: (-item['points'], item['name']),
         'name': lambda item: item['name'].lower(),
@@ -350,6 +391,13 @@ def driver_detail(request, driver_id):
         'points': [round(season['weighted_points'], 2) for season in career['season_list']],
         'podiums': [season['podiums'] for season in career['season_list']],
         'wins': [season['wins'] for season in career['season_list']],
+        'points_pct': [season['points_pct'] for season in career['season_list']],
+        'win_pct': [season['win_pct'] for season in career['season_list']],
+        'podium_pct': [season['podium_pct'] for season in career['season_list']],
+        'max_points': [season['max_points'] for season in career['season_list']],
+        'points_actual': [round(season['points'], 3) for season in career['season_list']],
+        'starts': [season['starts'] for season in career['season_list']],
+        'season_rounds': [season['season_rounds'] for season in career['season_list']],
         'color': career['color'],
     }
 

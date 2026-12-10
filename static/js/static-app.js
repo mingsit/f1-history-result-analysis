@@ -260,11 +260,8 @@
   }
 
   function navigate(state) {
-    var query = queryFor(state, state.page);
-    var target = window.location.pathname + (query ? '?' + query : '');
-    if (target !== window.location.pathname + window.location.search) {
-      window.history.pushState({}, '', target);
-    }
+    // Filters update in-page only; do not mutate the URL.
+    return state;
   }
 
   function pageLink(state, page) {
@@ -393,6 +390,11 @@
       driver: String(state.driver || '').trim(),
       page: Math.max(1, parseInt(state.page, 10) || 1)
     };
+    // A typed driver search supersedes an exact driver filter (for example
+    // when arriving from a driver page) so the two filters don't stack.
+    if (next.q) {
+      next.driver = '';
+    }
     if (next.margin_op) {
       var margin = parseFloat(state.margin_value);
       if (isFinite(margin) && margin >= 0) {
@@ -671,6 +673,12 @@
       event.preventDefault();
       go(resultsFromForm(form));
     });
+    var teamInput = byId('team_input');
+    if (teamInput) {
+      teamInput.addEventListener('change', function () {
+        go(resultsFromForm(form));
+      });
+    }
     window.addEventListener('popstate', function () {
       state = readResultsState();
       render();
@@ -686,7 +694,7 @@
   }
 
   /* --------------------------------------------------------------- drivers */
-  var DRIVER_SORTS = { wins: true, starts: true, points: true, name: true, seasons: true };
+  var DRIVER_SORTS = { wins: true, podiums: true, starts: true, points: true, name: true, seasons: true };
 
   function cleanDrivers(state) {
     return {
@@ -722,10 +730,13 @@
         return left < right ? -1 : (left > right ? 1 : 0);
       };
     }
-    var field = sort === 'starts' ? 'starts' : (sort === 'points' ? 'points' : (sort === 'seasons' ? 'seasons' : 'wins'));
+    var field = sort === 'starts' ? 'starts' : (sort === 'points' ? 'points' : (sort === 'seasons' ? 'seasons' : (sort === 'podiums' ? 'podiums' : 'wins')));
     return function (first, second) {
       if (second[field] !== first[field]) {
         return second[field] - first[field];
+      }
+      if (sort !== 'wins' && second.wins !== first.wins) {
+        return second.wins - first.wins;
       }
       return first.name < second.name ? -1 : (first.name > second.name ? 1 : 0);
     };
@@ -1066,8 +1077,11 @@
       if (second.wins !== first.wins) {
         return second.wins - first.wins;
       }
-      if (second.points !== first.points) {
-        return second.points - first.points;
+      if (second.podiums !== first.podiums) {
+        return second.podiums - first.podiums;
+      }
+      if (second.weighted_points !== first.weighted_points) {
+        return second.weighted_points - first.weighted_points;
       }
       return first.name < second.name ? -1 : (first.name > second.name ? 1 : 0);
     });
@@ -1075,6 +1089,120 @@
       item.rank = index + 1;
     });
     return items;
+  }
+
+  function seasonTrend(rows, state, driverIds) {
+    var races = Object.create(null);
+    var seenYears = Object.create(null);
+    var allowed = null;
+    if (driverIds && driverIds.length) {
+      allowed = Object.create(null);
+      driverIds.forEach(function (id) { allowed[id] = true; });
+    }
+
+    rows.forEach(function (row) {
+      if (row.year < state.year_from || row.year > state.year_to) {
+        return;
+      }
+      seenYears[row.year] = true;
+      if (!row.driver_id) {
+        return;
+      }
+      if (allowed && !allowed[row.driver_id]) {
+        return;
+      }
+      var key = row.year + '|' + row.round + '|' + row.driver_id;
+      var entry = races[key];
+      if (!entry) {
+        entry = { year: row.year, best: null };
+        races[key] = entry;
+      }
+      if (row.position !== null && row.position !== undefined) {
+        if (entry.best === null || row.position < entry.best) {
+          entry.best = row.position;
+        }
+      }
+    });
+
+    var years = Object.keys(seenYears).map(function (year) {
+      return parseInt(year, 10);
+    }).sort(function (first, second) { return first - second; });
+
+    var totals = Object.create(null);
+    years.forEach(function (year) {
+      totals[year] = { win: 0, podium: 0, point: 0 };
+    });
+
+    Object.keys(races).forEach(function (key) {
+      var entry = races[key];
+      var item = totals[entry.year];
+      if (!item) {
+        return;
+      }
+      var position = entry.best;
+      if (position === 1) {
+        item.win += 1;
+      }
+      if (position !== null && position <= 3) {
+        item.podium += 1;
+      }
+      if (position !== null && position <= 10) {
+        item.point += POINT_SYSTEM[position - 1];
+      }
+    });
+
+    return {
+      labels: years,
+      win: years.map(function (year) { return totals[year].win; }),
+      podium: years.map(function (year) { return totals[year].podium; }),
+      point: years.map(function (year) { return Math.round(totals[year].point * 1000) / 1000; })
+    };
+  }
+
+  function trendPayload(trend, state) {
+    var labels = {
+      win: 'Wins',
+      podium: 'Podiums',
+      point: 'Adjusted points'
+    };
+    var units = {
+      win: ' wins',
+      podium: ' podiums',
+      point: ' adjusted pts'
+    };
+    var colors = {
+      win: '#ffd166',
+      podium: '#39d98a',
+      point: '#8ec5ff'
+    };
+    return {
+      labels: trend.labels,
+      values: trend[state.mode] || trend.win,
+      color: colors[state.mode],
+      axisLabel: labels[state.mode],
+      suffix: units[state.mode],
+      metric: labels[state.mode]
+    };
+  }
+
+  function renderTrend(rows, state, topDriverIds) {
+    if (!window.F1Charts || !window.F1Charts.trendLine) {
+      return;
+    }
+    var trend = seasonTrend(rows, state, topDriverIds);
+    var payload = trendPayload(trend, state);
+    var title = byId('trend-title');
+    var sub = byId('trend-sub');
+    var input = byId('moving-window');
+    if (title) {
+      title.textContent = payload.metric + ' by season';
+    }
+    if (sub) {
+      sub.textContent = 'Moving average of top ' + (topDriverIds ? topDriverIds.length : 20) + ' drivers by ' +
+        (DASHBOARD_MODES[state.mode] ? DASHBOARD_MODES[state.mode].label.toLowerCase() : state.mode) + ', ' +
+        state.year_from + ' – ' + state.year_to + '.';
+    }
+    window.F1Charts.trendLine('trendChart', payload, input ? input.value : 20);
   }
 
   function ensureStatCanvas(box) {
@@ -1177,7 +1305,7 @@
     updateThresholdUI(state);
   }
 
-  function renderDashboard(rows, meta, state) {
+  function renderDashboard(rows, meta, state, chartOnly) {
     var items = getStat(rows, meta, state);
     var metric = dashboardMetric(state);
     var chartItems = items.slice(0, 20);
@@ -1193,12 +1321,12 @@
         metric.label.toLowerCase() + ', ' + state.year_from + ' – ' + state.year_to + '.';
     }
     var rangePill = byId('dashboard-range-pill');
-    if (rangePill) {
+    if (rangePill && !chartOnly) {
       rangePill.textContent = state.year_from + ' – ' + state.year_to;
     }
     var chartPill = byId('dashboard-chart-pill');
     if (chartPill) {
-      chartPill.textContent = meta.min_year + ' – ' + meta.max_year;
+      chartPill.textContent = state.year_from + ' – ' + state.year_to;
     }
     var header = byId('dashboard-stat-header');
     if (header) {
@@ -1223,14 +1351,20 @@
       }
     }
 
+    var topDriverIds = chartItems.map(function (item) { return item.key; });
+    window.F1DashboardTrend = {
+      draw: function () { renderTrend(rows, state, topDriverIds); }
+    };
+    renderTrend(rows, state, topDriverIds);
+
     var body = byId('dashboard-body');
-    if (body) {
+    if (body && !chartOnly) {
       body.innerHTML = dashboardRowsHTML(tableItems, metric.suffix);
     }
     var tableSub = byId('dashboard-table-sub');
-    if (tableSub) {
+    if (tableSub && !chartOnly) {
       tableSub.textContent = 'Showing top ' + tableItems.length + ' of ' + num(items.length) +
-        ' drivers. Teams are the ones each driver is most associated with.';
+        ' drivers. The most successful stint determines driver\'s representing team.';
     }
     syncDashboardForm(state);
     markReady();
@@ -1253,10 +1387,23 @@
       renderDashboard(rows, meta, state);
     }
 
+    function renderChartOnly() {
+      if (!rows || !meta || !state) {
+        return;
+      }
+      renderDashboard(rows, meta, state, true);
+    }
+
     function go(next) {
       state = cleanDashboard(next, meta);
       navigate(state);
       render();
+    }
+
+    function goChart(next) {
+      state = cleanDashboard(next, meta);
+      navigate(state);
+      renderChartOnly();
     }
 
     form.addEventListener('submit', function (event) {
@@ -1265,6 +1412,44 @@
         go(dashboardFromForm(form, meta));
       }
     });
+    // Auto-refresh: statistic controls redraw the chart; the season range
+    // refreshes the chart, leaderboard and pills (mirrors the Django page).
+    ['mode', 'weighting', 'average', 'threshold'].forEach(function (id) {
+      var el = byId(id);
+      if (!el) { return; }
+      el.addEventListener('change', function () {
+        if (meta) { goChart(dashboardFromForm(form, meta)); }
+      });
+    });
+    form.querySelectorAll('[data-value-for]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        setTimeout(function () {
+          if (meta) { goChart(dashboardFromForm(form, meta)); }
+        }, 0);
+      });
+    });
+    ['year_from', 'year_to'].forEach(function (id) {
+      var el = byId(id);
+      if (!el) { return; }
+      el.addEventListener('change', function () {
+        if (meta) { go(dashboardFromForm(form, meta)); }
+      });
+    });
+    var movingWindow = byId('moving-window');
+    if (movingWindow && !movingWindow.dataset.f1StaticBound) {
+      movingWindow.dataset.f1StaticBound = '1';
+      var drawTrendWindow = function () {
+        if (window.F1DashboardTrend) { window.F1DashboardTrend.draw(); }
+      };
+      movingWindow.addEventListener('input', drawTrendWindow);
+      movingWindow.addEventListener('change', function () {
+        var value = parseInt(movingWindow.value, 10);
+        if (!value || value < 5) { value = 5; }
+        if (value > 100) { value = 100; }
+        movingWindow.value = String(value);
+        drawTrendWindow();
+      });
+    }
     window.addEventListener('popstate', function () {
       if (meta) {
         state = readDashboardState(meta);

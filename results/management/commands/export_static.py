@@ -164,11 +164,14 @@ class Command(BaseCommand):
             return html
         base_json = json.dumps(self.base)
         page_json = json.dumps(page)
-        tags = (
+        # Put the page marker in <head> so inline page scripts (which may run
+        # before the app bundle at the end of <body>) can detect a static build.
+        config = (
             f'<script data-f1-static>window.F1_BASE = {base_json}; '
             f'window.F1_PAGE = {page_json};</script>\n'
-            f'<script data-f1-static src="{self.base}/static/js/static-app.js"></script>\n'
         )
+        html = html.replace('</head>', config + '</head>', 1)
+        tags = f'<script data-f1-static src="{self.base}/static/js/static-app.js"></script>\n'
         return html.replace('</body>', tags + '</body>')
 
     def standings_navigation(self, html):
@@ -176,6 +179,11 @@ class Command(BaseCommand):
         target = (self.base + '/standings/').replace("'", '%27')
         handler = (
             "if(this.value){location.href='" + target + "'+this.value+'/';}"
+        )
+        # The Django form uses requestSubmit(); older exports used submit().
+        html = html.replace(
+            'onchange="this.form.requestSubmit()"',
+            'onchange="' + handler + '"',
         )
         return html.replace(
             'onchange="this.form.submit()"',

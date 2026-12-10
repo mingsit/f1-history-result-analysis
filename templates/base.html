@@ -17,8 +17,8 @@
     </a>
     <nav class="site-nav">
       <a href="{% url 'dashboard' %}" class="{% if active == 'dashboard' %}active{% endif %}">Dashboard</a>
-      <a href="{% url 'standings' %}" class="{% if active == 'standings' %}active{% endif %}">Seasons</a>
       <a href="{% url 'results' %}" class="{% if active == 'results' %}active{% endif %}">Results</a>
+      <a href="{% url 'standings' %}" class="{% if active == 'standings' %}active{% endif %}">Seasons</a>
       <a href="{% url 'drivers' %}" class="{% if active == 'drivers' %}active{% endif %}">Drivers</a>
     </nav>
   </header>

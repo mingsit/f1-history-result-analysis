@@ -1,9 +1,8 @@
 # F1 Race Results
 
 A Django app that stores every Formula 1 race classification from the FastF1
-pickles in `dumps/` inside a single SQL table, then explores the data with charts
-and a re-implementation of the original `get_stat()` idea. The same pages are
-published as a static site on **GitHub Pages** at
+pickles in `dumps/` inside a single SQL table, then explores the data with charts.
+The same pages are published as a static site on **GitHub Pages** at
 <https://mingsit.github.io/f1-history-result-analysis/>.
 
 ## What it does
@@ -16,10 +15,14 @@ published as a static site on **GitHub Pages** at
   driver's most-used career number; season standings use the number from that
   season, and driver profiles use the latest active season's number. Active
   years are shown as exact ranges, e.g. `2001, 2003–2018, 2021–2026`.
-* **Dashboard** — wins/podiums/points leaderboard with a bar chart, filters for
-  race or season weighting, averaging and season range, each driver's
-  representative team (most titles, then wins, podiums and weighted points) and
-  weighted points under the latest 25-18-15-12-10-8-6-4-2-1 system. The
+* **Dashboard** — wins/podiums/points leaderboard with a bar chart. The season
+  range (From/To) has its own block; the statistic, race/season weighting,
+  averaging and minimum-races/seasons controls sit just above the chart. The
+  expandable **More Charts** block below the chart plots the selected metric
+  (wins, podiums or adjusted points) per season with a rolling average whose
+  window is configurable from 5 to 100 seasons. Each driver's representative
+  team (most titles, then wins, podiums and adjusted points) and adjusted points
+  under the latest 25-18-15-12-10-8-6-4-2-1 system are shown in the table. The
   minimum-races/seasons threshold appears only while averaging is enabled, and
   the metric column is labelled **STATISTIC** with hover text such as
   “12 wins per race” or “3 full seasons worth of podiums per season”.
@@ -101,31 +104,6 @@ A unique constraint on `(year, round, driver_number, driver_id)` keeps shared
 drives from the 1950s intact, and the cells are indexed by season, driver and
 team.
 
-## `get_stat()`
-
-`get_stat()` is the SQL-backed implementation of the original idea and is used
-internally by the dashboard, standings and driver pages:
-
-```python
-get_stat(
-    mode='win',                 # win | podium | point
-    year_from=1950,
-    year_to=2026,
-    equal_year_weight=False,     # True: each season counts the same
-    average=False,               # divide by active seasons / races
-    average_threshold=1,         # drop entries below N seasons / races
-    group_by='driver',           # 'driver' or 'team'
-    limit=None,
-)
-```
-
-Filters are applied in SQL; the aggregation runs in Python so a driver's shared
-entries in one race count once (best finishing position) instead of twice. The
-dashboard exposes the mode, weighting, averaging, threshold and season-range
-options, but no `get_stat()` explanation is shown in the UI.
-
-`season_standings()`, `constructor_standings()`, `season_cumulative_points()`
-and `driver_career()` reuse the same table for the other pages.
 
 ## Project layout
 
@@ -134,7 +112,7 @@ manage.py
 f1site/                 Django project settings / URLs
 results/
   models.py             RaceResult table
-  stats.py              get_stat() and season/career aggregations
+  stats.py              Season/career aggregations
   race_names.py         offline Grand Prix name lookup
   data/race_names.json  season/round -> Grand Prix name
   views.py

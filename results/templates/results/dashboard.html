@@ -6,20 +6,44 @@
 {% block content %}
 <section class="hero">
   <div class="hero-copy">
-    <h1>Formula 1 <span class="accent">history</span>, in numbers.</h1>
-    <p class="lede">Every Grand Prix classification from 1950 to today</p>
+    <h1><span class="accent">Formula 1</span> Grand Prix Results</h1>
+    <p class="lede">Every Grand Prix classification from 1950 via FastF1.</p>
+    <div class="notice">
+      <strong>Grand Prix results only.</strong>
+      Sprint and Sprint Qualifying results are not included.
+    </div>
   </div>
 </section>
 
 <div class="card">
   <div class="card-head">
     <div>
-      <h2>Filters</h2>
-      <p>Choose a statistic, weighting and season range for the leaderboard.</p>
+      <h2>Season range</h2>
+      <p>Choose season range for below charts and leaderboard</p>
     </div>
     <span class="pill" id="dashboard-range-pill">{{ year_from }} – {{ year_to }}</span>
   </div>
-  <form method="get" class="controls" id="dashboard-form">
+  <div class="controls">
+    <div class="field narrow">
+      <label for="year_from">From</label>
+      <input type="number" form="dashboard-form" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
+    </div>
+    <div class="field narrow">
+      <label for="year_to">To</label>
+      <input type="number" form="dashboard-form" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
+    </div>
+  </div>
+</div>
+
+<div class="card" id="dashboard-chart-card">
+  <div class="card-head">
+    <div>
+      <h2 id="dashboard-chart-title">{{ metric_label }}</h2>
+      <p id="dashboard-chart-sub">Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
+    </div>
+    <span class="pill" id="dashboard-chart-pill">{{ year_from }} – {{ year_to }}</span>
+  </div>
+  <form method="get" class="controls" id="dashboard-form" data-ajax-scope="chart">
     <div class="field">
       <label for="mode">Statistic</label>
       <select name="mode" id="mode">
@@ -35,14 +59,6 @@
         <option value="year" {% if weighting == 'year' %}selected{% endif %}>Every season equal</option>
       </select>
     </div>
-    <div class="field narrow">
-      <label for="year_from">From</label>
-      <input type="number" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
-    </div>
-    <div class="field narrow">
-      <label for="year_to">To</label>
-      <input type="number" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
-    </div>
     <div class="field checkbox">
       <input type="checkbox" name="average" id="average" value="1" {% if average %}checked{% endif %}>
       <label for="average">Average</label>
@@ -51,19 +67,9 @@
       <label for="threshold" id="threshold-label">Min. {% if weighting == 'year' %}seasons{% else %}races{% endif %}</label>
       <input type="number" name="threshold" id="threshold" min="1" value="{{ threshold }}" {% if not average %}disabled{% endif %}>
     </div>
-    <button class="btn" type="submit">Apply</button>
-    <a class="btn ghost" href="{% url 'dashboard' %}">Reset</a>
+    <a class="btn ghost" href="{% url 'dashboard' %}" id="dashboard-reset">Reset</a>
   </form>
-</div>
-
-<div class="card">
-  <div class="card-head">
-    <div>
-      <h2 id="dashboard-chart-title">{{ metric_label }}</h2>
-      <p id="dashboard-chart-sub">Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
-    </div>
-    <span class="pill" id="dashboard-chart-pill">{{ min_year }} – {{ max_year }}</span>
-  </div>
+  <div id="dashboard-chart-area">
   {% if chart.labels %}
     <div class="chart-box" id="dashboard-chart-box" style="height: {{ chart_height }}px;">
       <canvas id="statChart" aria-label="{{ metric_label }} leaderboard chart" role="img"></canvas>
@@ -72,13 +78,33 @@
     <div class="chart-box" id="dashboard-chart-box" style="height: 320px; display: none;"></div>
     <div class="no-data" id="dashboard-chart-empty">No race results have been imported yet.</div>
   {% endif %}
+
+  <details class="more-charts" id="more-charts">
+    <summary>More Charts</summary>
+    <div class="more-charts-body">
+      <div class="more-charts-head">
+        <div>
+          <h3 id="trend-title">{{ trend.metric }} by season</h3>
+          <p id="trend-sub">Moving average of top 20 drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
+        </div>
+        <div class="field narrow">
+          <label for="moving-window">Moving average window</label>
+          <input type="number" id="moving-window" min="5" max="100" step="1" value="20" inputmode="numeric">
+        </div>
+      </div>
+      <div class="chart-box" style="height: 320px;">
+        <canvas id="trendChart" aria-label="{{ trend.metric }} by season with moving average" role="img"></canvas>
+      </div>
+    </div>
+  </details>
+  </div>
 </div>
 
 <div class="card">
   <div class="card-head">
     <div>
       <h2>Leaderboard</h2>
-      <p id="dashboard-table-sub">Showing top {{ items|length }} of {{ total_entities|num }} drivers. Teams are the ones each driver is most associated with.</p>
+      <p id="dashboard-table-sub">Showing top {{ items|length }} of {{ total_entities|num }} drivers. The most successful stint determines driver's representing team.</p>
     </div>
     <a class="btn ghost" href="{% url 'results' %}">Browse race results →</a>
   </div>
@@ -94,7 +120,7 @@
           <th class="num">Podiums</th>
           <th class="num">Starts</th>
           <th class="num">Seasons</th>
-          <th class="num" title="Points under the latest 25-18-15-12-10-8-6-4-2-1 system">Weighted pts</th>
+          <th class="num" title="Points under the latest 25-18-15-12-10-8-6-4-2-1 system">Adjusted pts</th>
           <th>Active</th>
         </tr>
       </thead>
@@ -127,31 +153,56 @@
 
 {% block scripts %}
   {{ chart|json_script:"stat-chart-data" }}
+  {{ trend|json_script:"trend-chart-data" }}
   <script>
     (function () {
-      var data = JSON.parse(document.getElementById('stat-chart-data').textContent);
-      if (data.labels.length) {
-        F1Charts.statBar('statChart', data);
+      function parseData(id) { var el = document.getElementById(id); return el ? JSON.parse(el.textContent) : null; }
+      function drawChart() { var data = parseData('stat-chart-data'); if (data && data.labels.length && window.F1Charts) { F1Charts.statBar('statChart', data); } }
+      function drawTrend() {
+        var trendData = parseData('trend-chart-data'); var movingWindow = document.getElementById('moving-window');
+        if (!trendData || !window.F1Charts || !window.F1Charts.trendLine) { return; }
+        window.F1Charts.trendLine('trendChart', { labels: trendData.labels, values: trendData[trendData.mode] || [], color: trendData.color, axisLabel: trendData.metric, suffix: trendData.unit }, movingWindow ? movingWindow.value : 20);
       }
-
-      var average = document.getElementById('average');
-      var weighting = document.getElementById('weighting');
-      var field = document.getElementById('threshold-field');
-      var label = document.getElementById('threshold-label');
-      var input = document.getElementById('threshold');
-
-      function syncThreshold() {
-        var averaging = average.checked;
-        var seasons = weighting.value === 'year';
-        label.textContent = 'Min. ' + (seasons ? 'seasons' : 'races');
-        field.hidden = !averaging;
-        input.disabled = !averaging;
+      function bindTrendWindow() {
+        if (window.F1_PAGE) { return; }
+        var movingWindow = document.getElementById('moving-window'); if (!movingWindow || movingWindow.dataset.bound === '1') { return; }
+        movingWindow.dataset.bound = '1'; movingWindow.addEventListener('input', drawTrend);
+        movingWindow.addEventListener('change', function () { var value = parseInt(movingWindow.value, 10); if (!value || value < 5) { value = 5; } if (value > 100) { value = 100; } movingWindow.value = String(value); drawTrend(); });
       }
-
-      if (average && weighting && field && label && input) {
-        average.addEventListener('change', syncThreshold);
-        weighting.addEventListener('change', syncThreshold);
-        syncThreshold();
+      window.F1DashboardTrend = { draw: drawTrend }; drawChart(); drawTrend(); bindTrendWindow();
+      var average = document.getElementById('average'); var weighting = document.getElementById('weighting'); var field = document.getElementById('threshold-field'); var label = document.getElementById('threshold-label'); var input = document.getElementById('threshold');
+      function syncThreshold() { var averaging = average && average.checked; var seasons = weighting && weighting.value === 'year'; if (label) { label.textContent = 'Min. ' + (seasons ? 'seasons' : 'races'); } if (field) { field.hidden = !averaging; } if (input) { input.disabled = !averaging; } }
+      if (average) { average.addEventListener('change', syncThreshold); }
+      if (weighting) { weighting.addEventListener('change', syncThreshold); }
+      syncThreshold();
+      var form = document.getElementById('dashboard-form');
+      function formParams() { var params = new URLSearchParams(); if (!form) { return params; } var data = new FormData(form); data.forEach(function (value, key) { if (value !== '') { params.set(key, value); } }); return params; }
+      function swapById(doc, id) { var next = doc.getElementById(id); var current = document.getElementById(id); if (next && current) { current.innerHTML = next.innerHTML; } }
+      async function refreshDashboard(idsToSwap) {
+        if (!form) { return; }
+        var url = form.getAttribute('action') || window.location.pathname; var params = formParams();
+        var res = await fetch(url + '?' + params.toString(), { headers: { 'X-Requested-With': 'fetch' } });
+        var html = await res.text(); var doc = new DOMParser().parseFromString(html, 'text/html');
+        var keepWindow = document.getElementById('moving-window'); var keepValue = keepWindow ? keepWindow.value : null;
+        idsToSwap.forEach(function (id) { swapById(doc, id); });
+        var newWindow = document.getElementById('moving-window'); if (newWindow && keepValue) { newWindow.value = keepValue; }
+        bindTrendWindow(); drawChart(); drawTrend();
+      }
+      var chartIds = ['dashboard-chart-title','dashboard-chart-sub','dashboard-chart-pill','dashboard-chart-area','stat-chart-data','trend-chart-data','dashboard-stat-header'];
+      var allIds = chartIds.concat(['dashboard-range-pill','dashboard-table-sub','dashboard-body']);
+      function refreshChartOnly() { return refreshDashboard(chartIds); }
+      function refreshAll() { return refreshDashboard(allIds); }
+      // On the static export, static-app.js filters the embedded data in the
+      // browser; fetching the server-rendered page here would overwrite it.
+      if (form && !window.F1_PAGE) {
+        form.addEventListener('submit', function (event) { event.preventDefault(); refreshAll().catch(console.error); });
+        ['mode','weighting','average','threshold'].forEach(function (id) { var el = document.getElementById(id); if (!el) { return; } el.addEventListener('change', function () { syncThreshold(); refreshChartOnly().catch(console.error); }); });
+        form.querySelectorAll('[data-value-for]').forEach(function (el) { el.addEventListener('change', function () { setTimeout(function () { syncThreshold(); refreshChartOnly().catch(console.error); }, 0); }); });
+        ['year_from','year_to'].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (!el) { return; }
+          el.addEventListener('change', function () { refreshAll().catch(console.error); });
+        });
       }
     })();
   </script>

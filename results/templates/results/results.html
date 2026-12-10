@@ -17,7 +17,7 @@
 </div>
 
 <div class="card">
-  <form method="get" class="controls" id="results-form">
+  <form method="get" class="controls" id="results-form" data-ajax-main="1">
     {% if driver %}<input type="hidden" name="driver" value="{{ driver }}">{% endif %}
     <div class="field grow">
       <label for="q">Search driver</label>
@@ -29,7 +29,7 @@
       <select name="year" id="year">
         <option value="">All seasons</option>
         {% for value in years %}
-          <option value="{{ value }}" {% if year == value %}selected{% endif %}>{{ value }}</option>
+          <option value="{{ value }}" {% if value == year %}selected{% endif %}>{{ value }}</option>
         {% endfor %}
       </select>
     </div>
@@ -40,12 +40,13 @@
     <div class="field">
       <label for="finish">Finish</label>
       <select name="finish" id="finish">
-        <option value="">Any finish</option>
+        <option value="" {% if not finish %}selected{% endif %}>Any finish</option>
         <option value="win" {% if finish == 'win' %}selected{% endif %}>Wins only</option>
         <option value="podium" {% if finish == 'podium' %}selected{% endif %}>Podiums</option>
         <option value="points" {% if finish == 'points' %}selected{% endif %}>Points (top 10)</option>
       </select>
     </div>
+    <input type="hidden" name="page" id="page" value="{{ page_obj.number }}">
     <button class="btn" type="submit">Filter</button>
     <a class="btn ghost" href="{% url 'results' %}">Reset</a>
 
@@ -63,17 +64,14 @@
         </div>
         <div class="field">
           <label for="team">Team</label>
-          <select name="team" id="team">
-            <option value="">All teams</option>
-            {% for item in teams %}
-              <option value="{{ item.id }}" {% if team == item.id %}selected{% endif %}>{{ item.name }}</option>
-            {% endfor %}
-          </select>
+          <input type="hidden" name="team" id="team" value="{{ team }}">
+          <input type="text" id="team_input" list="team-options" data-filter-picker="team-options-data" data-value-for="team" value="{{ team_name }}" placeholder="All teams" autocomplete="off">
+          <datalist id="team-options"></datalist>
         </div>
         <div class="field narrow">
           <label for="margin_op">Winning margin</label>
           <select name="margin_op" id="margin_op">
-            <option value="">Any</option>
+            <option value="" {% if not margin_op %}selected{% endif %}>Any</option>
             <option value="lt" {% if margin_op == 'lt' %}selected{% endif %}>&lt; than</option>
             <option value="gt" {% if margin_op == 'gt' %}selected{% endif %}>&gt; than</option>
           </select>
@@ -94,7 +92,7 @@
   </div>
 </div>
 
-<div class="card">
+<div class="card" id="results-card">
   <div class="card-head">
     <div>
       <h2>Classifications</h2>
@@ -171,21 +169,22 @@
 {% block scripts %}
   {{ driver_names|json_script:"driver-names" }}
   {{ race_names|json_script:"race-names" }}
+  {{ teams|json_script:"team-options-data" }}
   <script>
     (function () {
-      var marginOp = document.getElementById('margin_op');
-      var marginValue = document.getElementById('margin_value');
-      var marginField = document.getElementById('margin-value-field');
-      if (!marginOp || !marginValue || !marginField) {
-        return;
-      }
       function syncMargin() {
+        var marginOp = document.getElementById('margin_op');
+        var marginValue = document.getElementById('margin_value');
+        var marginField = document.getElementById('margin-value-field');
+        if (!marginOp || !marginValue || !marginField) return;
         var active = marginOp.value !== '';
         marginField.hidden = !active;
         marginValue.disabled = !active;
       }
-      marginOp.addEventListener('change', syncMargin);
       syncMargin();
+      var marginOp = document.getElementById('margin_op');
+      if (marginOp) { marginOp.addEventListener('change', syncMargin); }
+      window.F1ReinitPage = function(){ syncMargin(); };
     })();
   </script>
 {% endblock %}

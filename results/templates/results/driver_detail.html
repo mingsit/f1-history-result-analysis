@@ -40,9 +40,18 @@
   <div class="card-head">
     <div>
       <h2>Season by season</h2>
-      <p>Note: Normalised points using the latest 25-18-15-12-10-8-6-4-2-1 system.</p>
+      <p id="career-chart-note">Note: Adjusted points using the latest 25-18-15-12-10-8-6-4-2-1 system.</p>
     </div>
-    <span class="pill" style="--team-color: {{ career.color }}">{{ career.name }}</span>
+    <div class="inline-controls">
+      <label class="field narrow" for="career-display" style="min-width: 150px;">
+        <span>Display</span>
+        <select id="career-display">
+          <option value="value" selected>Values</option>
+          <option value="percentage">Percentage</option>
+        </select>
+      </label>
+      <span class="pill" style="--team-color: {{ career.color }}">{{ career.name }}</span>
+    </div>
   </div>
   {% if chart.labels %}
     <div class="chart-box">
@@ -57,9 +66,18 @@
   <div class="card-head">
     <div>
       <h2>Season totals</h2>
-      <p>WDC position is calculated by Grand Prix results only.</p>
+      <p>WDC position is calculated by Grand Prix results only; titles are verified against
+        the official champions list (<code>WDC.csv</code>).</p>
     </div>
   </div>
+  {% if career.wdc_mismatch_seasons %}
+    <div class="notice" style="margin: 0 0 12px;">
+      <strong>Official WDC differs from the imported results:</strong>
+      {% for season in career.wdc_mismatch_seasons %}
+        {{ season.year }} — {{ season.wdc }}{% if not forloop.last %}; {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
   <div class="table-wrap">
     <table class="data-table">
       <thead>
@@ -82,7 +100,12 @@
             <td class="num">
               {% if season.position %}
                 <span class="pos-badge {% if season.position == 1 %}p1{% elif season.position == 2 %}p2{% elif season.position == 3 %}p3{% endif %}">{{ season.position }}</span>
-              {% else %}—{% endif %}
+              {% else %}&mdash;{% endif %}
+              {% if season.is_wdc %}
+                <span class="wdc-flag">WDC</span>
+              {% elif season.wdc_mismatch %}
+                <span class="wdc-flag ghost" title="Official WDC: {{ season.wdc }}">WDC: {{ season.wdc }}</span>
+              {% endif %}
             </td>
             <td class="num">{{ season.starts }}</td>
             <td class="num">{{ season.wins }}</td>
@@ -157,9 +180,22 @@
   <script>
     (function () {
       var data = JSON.parse(document.getElementById('career-chart-data').textContent);
-      if (data.labels.length) {
-        F1Charts.seasonCombo('careerChart', data);
+      var select = document.getElementById('career-display');
+      var note = document.getElementById('career-chart-note');
+
+      function draw() {
+        if (!data.labels.length) { return; }
+        var mode = select ? select.value : 'value';
+        F1Charts.seasonCombo('careerChart', data, mode);
+        if (note) {
+          note.textContent = mode === 'percentage'
+            ? 'Percentage mode: wins/podiums are % of starts that season; points are % of maximum points available under that season\'s points system.'
+            : 'Note: Adjusted points using the latest 25-18-15-12-10-8-6-4-2-1 system.';
+        }
       }
+
+      draw();
+      if (select) { select.addEventListener('change', draw); }
     })();
   </script>
 {% endblock %}

@@ -7,6 +7,8 @@ threshold options.  A few extra aggregation helpers are used by the UI.
 """
 from collections import Counter, defaultdict
 from functools import lru_cache
+import csv
+from pathlib import Path as _Path
 
 from django.db.models import Max, Min
 
@@ -80,7 +82,7 @@ def _latest_points(position):
 
 @lru_cache(maxsize=1)
 def driver_representative_teams():
-    """Pick the team a driver is most associated with.
+    """Pick the team a driver is the most successful with.
 
     Order: most drivers' championships, then wins, podiums, weighted points
     (latest 25-18-15… system) and finally raw points.  Ties fall back to the
@@ -355,7 +357,7 @@ def get_stat(mode='win', year_from=None, year_to=None, equal_year_weight=False,
             'last_year': max(active_years[key]),
         })
 
-    items.sort(key=lambda item: (-item['value'], -item['wins'], -item['points'], item['name']))
+    items.sort(key=lambda item: (-item['value'], -item['wins'], -item['podiums'], -item['weighted_points'], item['name']))
     for index, item in enumerate(items, start=1):
         item['rank'] = index
 
@@ -470,6 +472,56 @@ def constructor_standings(year):
     return _season_entries(year, 'team')
 
 
+def season_metric_totals(year_from=None, year_to=None, driver_ids=None):
+    """Per-season totals for wins, podiums and adjusted points.
+
+    When ``driver_ids`` is provided, only those drivers are counted (used by the
+    dashboard moving-average chart, which scopes to the top bar-chart drivers).
+    Shared drives are collapsed to one entry per driver and race (best finish),
+    matching ``get_stat()``.
+    """
+    rows = _rows(year_from=year_from, year_to=year_to)
+    if not rows:
+        return {'labels': [], 'win': [], 'podium': [], 'point': []}
+
+    allowed = set(driver_ids) if driver_ids else None
+    entries = {}
+    for row in rows:
+        driver_id = row['driver_id']
+        if not driver_id:
+            continue
+        if allowed is not None and driver_id not in allowed:
+            continue
+        key = (row['year'], row['round'], driver_id)
+        entry = entries.get(key)
+        if entry is None:
+            entry = {'year': row['year'], 'best_position': None}
+            entries[key] = entry
+        position = row['position']
+        if position is not None and (
+            entry['best_position'] is None or position < entry['best_position']
+        ):
+            entry['best_position'] = position
+
+    years = sorted({row['year'] for row in rows})
+    totals = {year: {'win': 0, 'podium': 0, 'point': 0.0} for year in years}
+    for entry in entries.values():
+        item = totals[entry['year']]
+        position = entry['best_position']
+        if position == 1:
+            item['win'] += 1
+        if position is not None and position <= 3:
+            item['podium'] += 1
+        item['point'] += _latest_points(position)
+
+    return {
+        'labels': years,
+        'win': [totals[year]['win'] for year in years],
+        'podium': [totals[year]['podium'] for year in years],
+        'point': [round(totals[year]['point'], 3) for year in years],
+    }
+
+
 @lru_cache(maxsize=32)
 def season_cumulative_points(year, top_n=8):
     """Cumulative points per round for the top drivers of a season."""
@@ -524,6 +576,19 @@ def driver_career(driver_id):
     leaders = {}
     for (year, _driver), value in season_points.items():
         leaders[year] = max(leaders.get(year, 0.0), value)
+
+    # Maximum points available per season (actual season points system).
+    season_round_max = {}
+    for row in all_rows:
+        key = (row['year'], row['round'])
+        points = row['points'] or 0.0
+        if points > season_round_max.get(key, 0.0):
+            season_round_max[key] = points
+    season_max_points = defaultdict(float)
+    season_rounds = defaultdict(set)
+    for (year, round_number), points in season_round_max.items():
+        season_max_points[year] += points
+        season_rounds[year].add(round_number)
     year_positions = {}
     for year in active_years:
         ordered = sorted(
@@ -576,15 +641,33 @@ def driver_career(driver_id):
     season_list = []
     for year in sorted(seasons):
         season = seasons[year]
-        season['starts'] = len(season['rounds'])
+        starts = len(season['rounds'])
+        season['starts'] = starts
+        season['season_rounds'] = len(season_rounds.get(year, season['rounds']))
         season['weighted_points'] = sum(
             _latest_points(position)
             for position in season['round_positions'].values()
         )
+        season['max_points'] = round(season_max_points.get(year, 0.0), 3)
+        season['points_pct'] = round(
+            (season['points'] / season['max_points'] * 100), 3
+        ) if season['max_points'] else 0.0
+        season['win_pct'] = round((season['wins'] / starts * 100), 3) if starts else 0.0
+        season['podium_pct'] = round((season['podiums'] / starts * 100), 3) if starts else 0.0
         season['position'] = year_positions.get((year, driver_id))
         season.pop('rounds', None)
         season.pop('round_positions', None)
         season_list.append(season)
+
+    # Cross-check with the official champions list (results/data/WDC.csv).
+    for season in season_list:
+        official = actual_wdc(season['year'])
+        season['wdc'] = official['name'] if official else None
+        season['is_wdc'] = is_actual_wdc(season['year'], rows[0]['driver_name'])
+        season['computed_champion'] = bool(season['position'] == 1 and season['points'] > 0)
+        season['wdc_mismatch'] = bool(
+            season['computed_champion'] and official and not season['is_wdc']
+        )
 
     latest = max(rows, key=lambda row: (row['year'], row['round']))
     latest_color = next(
@@ -641,15 +724,8 @@ def driver_career(driver_id):
     wins = sum(season['wins'] for season in season_list)
     podiums = sum(season['podiums'] for season in season_list)
     points = sum(season['points'] for season in season_list)
-    championships = sum(
-        1 for season in season_list
-        if season_points.get((season['year'], driver_id), 0) == leaders.get(season['year'], -1)
-        and leaders.get(season['year'], 0) > 0
-    )
-    title_years = [
-        season['year'] for season in season_list
-        if season['position'] == 1 and season['points'] > 0
-    ]
+    title_years = [season['year'] for season in season_list if season['is_wdc']]
+    championships = len(title_years)
     best_finish = min(
         (season['best_finish'] for season in season_list if season['best_finish']),
         default=None,
@@ -673,6 +749,7 @@ def driver_career(driver_id):
         'points': points,
         'championships': championships,
         'title_years': title_years,
+        'wdc_mismatch_seasons': [season for season in season_list if season['wdc_mismatch']],
         'best_finish': best_finish,
         'season_list': season_list,
     }
@@ -780,7 +857,7 @@ def clear_cache():
         _rounds_by_year, get_stat, season_standings, constructor_standings,
         season_cumulative_points, driver_career, available_years,
         dataset_summary, entity_directory, driver_representative_teams,
-        driver_numbers,
+        driver_numbers, actual_wdc, _wdc_table,
     ):
         func.cache_clear()
     race_names.clear_cache()
@@ -807,3 +884,84 @@ def dataset_summary():
         'teams': RaceResult.objects.values('team_id').distinct().count(),
         'results': RaceResult.objects.count(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Official drivers' champions (source of truth: results/data/WDC.csv)
+# ---------------------------------------------------------------------------
+
+_WDC_ALIASES = {
+    # WDC.csv name -> aliases that appear in the race table
+    'giuseppe farina': ['nino farina'],
+    'kimi antonelli': ['andrea kimi antonelli'],
+}
+
+
+def _fold_name(value):
+    """Lowercase and strip accents so variant spellings compare equal."""
+    import unicodedata
+    text = unicodedata.normalize('NFKD', value or '')
+    text = ''.join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace('\u00f8', 'o').replace('\u00d8', 'O')
+    text = text.replace('\u00e6', 'ae').replace('\u00c6', 'Ae')
+    text = text.replace('\u00df', 'ss').replace('\u0142', 'l').replace('\u0141', 'L')
+    return ' '.join(text.lower().split())
+
+
+@lru_cache(maxsize=1)
+def _wdc_table():
+    path = _Path(__file__).resolve().parent / 'data' / 'WDC.csv'
+    table = {}
+    try:
+        with path.open(encoding='utf-8-sig', newline='') as handle:
+            for row in csv.DictReader(handle):
+                year = (row.get('Year') or '').strip()
+                raw = (row.get('Driver (number of titles)') or '').strip()
+                if not year or not raw:
+                    continue
+                # "Max Verstappen (3)" -> "Max Verstappen"
+                name = raw.rsplit('(', 1)[0].strip()
+                try:
+                    table[int(year)] = name
+                except ValueError:
+                    continue
+    except OSError:
+        return table
+    return table
+
+
+@lru_cache(maxsize=512)
+def actual_wdc(year):
+    """Return the official champion name for a season, from WDC.csv."""
+    try:
+        name = _wdc_table().get(int(year))
+    except (TypeError, ValueError):
+        name = None
+    if not name:
+        return None
+    return {'name': name, 'season': int(year)}
+
+
+def is_actual_wdc(year, driver_name):
+    """True when ``driver_name`` is the official champion for ``year``."""
+    official = actual_wdc(year)
+    if not official or not driver_name:
+        return False
+    target = _fold_name(official['name'])
+    candidate = _fold_name(driver_name)
+    if candidate == target:
+        return True
+    for alias in _WDC_ALIASES.get(target, []):
+        if _fold_name(alias) == candidate:
+            return True
+    # Tolerate middle-name differences (e.g. "Juan Fangio" vs "Juan Manuel Fangio").
+    official_tokens = target.split()
+    candidate_tokens = candidate.split()
+    if (
+        len(official_tokens) >= 2
+        and len(candidate_tokens) >= 2
+        and official_tokens[0] == candidate_tokens[0]
+        and official_tokens[-1] == candidate_tokens[-1]
+    ):
+        return True
+    return False
