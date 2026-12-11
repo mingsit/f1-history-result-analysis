@@ -340,6 +340,7 @@
             label: dataset.label,
             data: dataset.data,
             borderColor: dataset.color,
+            borderDash: dataset.dash || [],
             backgroundColor: withAlpha(dataset.color, 0.12),
             pointBackgroundColor: dataset.color,
             pointBorderColor: '#0a0c11',
@@ -356,63 +357,218 @@
     });
   }
 
-  function movingAverage(values, windowSize) {
-    var size = Math.max(1, Math.min(windowSize, values.length || 1));
+  function movingAverageSeries(driver, mode, size, labels) {
+    var values = driver[mode] || [];
+    var years = driver.years || [];
+    var windowSize = Math.max(1, parseInt(size, 10) || 1);
     var result = [];
+    var windowValues = [];
     var total = 0;
-    for (var index = 0; index < values.length; index += 1) {
-      total += values[index];
-      if (index >= size) {
-        total -= values[index - size];
+    var index = 0;
+    var firstYear = years.length ? years[0] : null;
+    var lastYear = years.length ? years[years.length - 1] : null;
+    labels.forEach(function (year) {
+      var raced = false;
+      while (index < years.length && years[index] === year) {
+        var value = Number(values[index]) || 0;
+        windowValues.push(value);
+        total += value;
+        if (windowValues.length > windowSize) {
+          total -= windowValues.shift();
+        }
+        index += 1;
+        raced = true;
       }
-      var count = Math.min(index + 1, size);
-      result.push(total / count);
-    }
+      var insideCareer = firstYear !== null && year >= firstYear && year <= lastYear;
+      if (raced && windowValues.length) {
+        result.push(Math.round((total / windowValues.length) * 1000) / 1000);
+      } else if (insideCareer) {
+        // A sit-out season between two active seasons counts as zero so a
+        // returning driver (e.g. Schumacher 2007-2009) keeps a continuous line.
+        result.push(0);
+      } else {
+        // Outside the driver's career the line starts/ends at their first and
+        // last season instead of trailing zeros across the whole range.
+        result.push(null);
+      }
+    });
     return result;
   }
 
-  function renderTrendLine(canvasId, data, windowSize) {
+  function trendHidden() {
+    if (!window.F1TrendHidden) { window.F1TrendHidden = Object.create(null); }
+    return window.F1TrendHidden;
+  }
+
+  var trendDriverList = [];
+  var trendRedraw = null;
+
+  function allTrendHidden(drivers) {
+    var hidden = trendHidden();
+    return drivers.length > 0 && drivers.every(function (driver) {
+      return Boolean(hidden[driver.key]);
+    });
+  }
+
+  function syncTrendToggleAll() {
+    var button = document.getElementById('trend-toggle-all');
+    if (!button) { return; }
+    var allHidden = allTrendHidden(trendDriverList);
+    button.textContent = allHidden ? 'Show all' : 'Hide all';
+    button.setAttribute('aria-pressed', allHidden ? 'true' : 'false');
+  }
+
+  // Solid lines by default. A driver only becomes dotted when another driver
+  // shares its colour, raced in an overlapping period and has a higher peak,
+  // so same-colour lines that can collide stay distinguishable.
+  function assignTrendLineStyles(drivers, mode, size, labels) {
+    var info = drivers.map(function (driver) {
+      var values = movingAverageSeries(driver, mode, size, labels);
+      var peak = 0;
+      values.forEach(function (value) {
+        if (value !== null && value > peak) { peak = value; }
+      });
+      var years = driver.years || [];
+      return {
+        driver: driver,
+        color: String(driver.color || '').toLowerCase(),
+        peak: peak,
+        first: years.length ? years[0] : null,
+        last: years.length ? years[years.length - 1] : null,
+      };
+    });
+
+    info.forEach(function (item) {
+      var dotted = false;
+      if (item.first !== null) {
+        info.forEach(function (other) {
+          if (other === item || other.color !== item.color || other.first === null) {
+            return;
+          }
+          var overlap = item.first <= other.last && item.last >= other.first;
+          if (overlap && other.peak > item.peak) { dotted = true; }
+        });
+      }
+      item.driver.dash = dotted ? [2, 3] : [];
+    });
+  }
+
+  function renderTrendChips(containerId, drivers, redraw) {
+    var container = document.getElementById(containerId);
+    if (!container) { return; }
+    trendDriverList = drivers;
+    trendRedraw = redraw;
+    var hidden = trendHidden();
+    container.innerHTML = '';
+    drivers.forEach(function (driver) {
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'trend-chip' +
+        (hidden[driver.key] ? ' off' : '') +
+        (driver.dash && driver.dash.length ? ' dotted' : '');
+      chip.setAttribute('aria-pressed', hidden[driver.key] ? 'false' : 'true');
+      chip.style.setProperty('--chip-color', driver.color);
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = driver.color;
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode(driver.name));
+      chip.addEventListener('click', function () {
+        if (hidden[driver.key]) {
+          delete hidden[driver.key];
+        } else {
+          hidden[driver.key] = true;
+        }
+        redraw();
+      });
+      container.appendChild(chip);
+    });
+
+    var toggle = document.getElementById('trend-toggle-all');
+    if (toggle && toggle.dataset.bound !== '1') {
+      toggle.dataset.bound = '1';
+      toggle.addEventListener('click', function () {
+        var currentlyAllHidden = allTrendHidden(trendDriverList);
+        var state = trendHidden();
+        trendDriverList.forEach(function (driver) {
+          if (currentlyAllHidden) {
+            delete state[driver.key];
+          } else {
+            state[driver.key] = true;
+          }
+        });
+        // Use the latest redraw so the toggle always redraws the chart that is
+        // currently on the page, not the one captured when it was first bound.
+        if (trendRedraw) { trendRedraw(); }
+      });
+    }
+    syncTrendToggleAll();
+  }
+
+  function renderTrendLine(canvasId, data, windowSize, chipsId) {
     var canvas = document.getElementById(canvasId);
     if (!canvas) { return; }
-    var values = (data.values || []).map(Number);
-    if (!values.length) { return; }
+    var drivers = data.drivers || [];
+    if (!drivers.length) { return; }
 
     var existing = Chart.getChart(canvas);
     if (existing) { existing.destroy(); }
 
     var requested = parseInt(windowSize, 10);
-    if (!requested || requested < 5) { requested = 5; }
-    if (requested > 100) { requested = 100; }
-    var size = Math.min(requested, values.length);
-    var average = movingAverage(values, size).map(function (value) {
-      return Math.round(value * 1000) / 1000;
+    if (!requested || requested < 1) { requested = 1; }
+    if (requested > 200) { requested = 200; }
+
+    var hidden = trendHidden();
+    var mode = data.mode || 'win';
+    var percent = mode === 'win' || mode === 'podium';
+    var noun = { win: 'wins', podium: 'podiums', point: 'points' }[mode] || 'results';
+    var trendNumberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+    assignTrendLineStyles(drivers, mode, requested, data.labels || []);
+    var datasets = drivers.map(function (driver) {
+      var values = movingAverageSeries(driver, mode, requested, data.labels || []);
+      if (percent) {
+        // Wins/podiums are shown as percentages (0-100) so the axis reads 0%-100%.
+        values = values.map(function (value) {
+          return value === null ? null : Math.round(value * 1000) / 10;
+        });
+      }
+      return {
+        label: driver.name,
+        data: values,
+        borderColor: driver.color,
+        backgroundColor: withAlpha(driver.color, 0.08),
+        pointBackgroundColor: driver.color,
+        pointBorderColor: '#0a0c11',
+        pointBorderWidth: 1,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        borderWidth: 2,
+        borderDash: driver.dash || [],
+        tension: 0.25,
+        fill: false,
+        spanGaps: false,
+        hidden: Boolean(hidden[driver.key]),
+      };
     });
-    var color = data.color || '#8ec5ff';
 
     var options = baseOptions();
     options.interaction = { mode: 'index', axis: 'x', intersect: false };
-    options.plugins.legend = {
-      display: true,
-      position: 'bottom',
-      labels: {
-        color: '#c9d1e0',
-        usePointStyle: true,
-        pointStyle: 'line',
-        boxWidth: 18,
-        boxHeight: 8,
-        padding: 14,
-        font: { size: 11 },
-      },
-    };
+    options.plugins.legend = { display: false };
     options.plugins.tooltip.callbacks = {
       title: function (items) {
         return items.length ? items[0].label + ' season' : '';
       },
       label: function (context) {
-        return ' ' + context.dataset.label + ': ' +
-          numberFormat.format(context.parsed.y) + (data.suffix || '');
+        var value = trendNumberFormat.format(context.parsed.y);
+        var amount = percent ? value + '% ' + noun : value + ' ' + noun;
+        return ' Average ' + amount + ' across previous ' +
+          requested + (requested === 1 ? ' race' : ' races');
       },
     };
+    var yTicks = { color: '#646d82' };
+    if (percent) {
+      yTicks.callback = function (value) { return value + '%'; };
+    }
     options.scales = {
       x: {
         grid: { color: 'rgba(255, 255, 255, 0.04)' },
@@ -421,12 +577,14 @@
       },
       y: {
         beginAtZero: true,
+        // Wins/podiums: 0-100%. Points: the maximum from the latest points system.
+        max: percent ? 100 : (data.point_max || 25),
         grid: { color: 'rgba(255, 255, 255, 0.055)' },
-        ticks: { color: '#646d82' },
+        ticks: yTicks,
         border: { display: false },
         title: {
-          display: Boolean(data.axisLabel),
-          text: data.axisLabel || '',
+          display: Boolean(data.metric),
+          text: data.metric || '',
           color: '#646d82',
           font: { size: 10 },
         },
@@ -435,38 +593,15 @@
 
     new Chart(canvas, {
       type: 'line',
-      data: {
-        labels: data.labels,
-        datasets: [
-          {
-            label: 'Per season',
-            data: values,
-            borderColor: 'rgba(201, 209, 224, 0.42)',
-            backgroundColor: 'transparent',
-            borderWidth: 1,
-            borderDash: [4, 3],
-            pointRadius: 0,
-            pointHoverRadius: 3,
-            tension: 0.2,
-            fill: false,
-          },
-          {
-            label: size + '-season moving average',
-            data: average,
-            borderColor: color,
-            backgroundColor: withAlpha(color, 0.1),
-            borderWidth: 2.5,
-            pointRadius: 0,
-            pointHoverRadius: 5,
-            pointBorderColor: '#0a0c11',
-            pointBorderWidth: 1,
-            tension: 0.28,
-            fill: false,
-          },
-        ],
-      },
+      data: { labels: data.labels, datasets: datasets },
       options: options,
     });
+
+    if (chipsId) {
+      renderTrendChips(chipsId, drivers, function () {
+        renderTrendLine(canvasId, data, windowSize, chipsId);
+      });
+    }
   }
 
   function renderSeasonCombo(canvasId, data, mode) {

@@ -8,7 +8,7 @@
   <div>
     <p class="eyebrow">Career totals</p>
     <h1>Drivers</h1>
-    <p class="sub" id="drivers-sub">{{ total_drivers|num }} drivers have started a world championship race.</p>
+    <p class="sub" id="drivers-sub">{{ total_drivers|num }} drivers have started a Grand Prix.</p>
   </div>
   <a class="btn ghost" href="{% url 'dashboard' %}">Stat leaderboard →</a>
 </div>
@@ -20,7 +20,7 @@
       <input type="text" name="q" id="q" value="{{ query }}" placeholder="Type to search a driver…" list="driver-options" data-driver-picker="driver-names" autocomplete="off">
       <datalist id="driver-options"></datalist>
     </div>
-    <input type="hidden" name="sort" id="sort" value="{{ sort|default:'wins' }}">
+    <input type="hidden" name="sort" id="sort" value="{{ sort|default:'titles' }}">
     <input type="hidden" name="page" id="page" value="{{ page_obj.number }}">
     <button class="btn" type="submit">Apply</button>
     <a class="btn ghost" href="{% url 'drivers' %}">Reset</a>
@@ -41,11 +41,12 @@
         <tr>
           <th><button type="button" class="sort-head" data-sort="name">Driver</button></th>
           <th>Representative team</th>
-          <th class="num"><button type="button" class="sort-head" data-sort="seasons">Seasons</button></th>
-          <th class="num"><button type="button" class="sort-head" data-sort="starts">Starts</button></th>
+          <th class="num"><button type="button" class="sort-head" data-sort="titles">Titles</button></th>
           <th class="num"><button type="button" class="sort-head" data-sort="wins">Wins</button></th>
           <th class="num"><button type="button" class="sort-head" data-sort="podiums">Podiums</button></th>
           <th class="num"><button type="button" class="sort-head" data-sort="points">Points</button></th>
+          <th class="num"><button type="button" class="sort-head" data-sort="seasons">Seasons</button></th>
+          <th class="num"><button type="button" class="sort-head" data-sort="starts">Starts</button></th>
           <th>Active</th>
         </tr>
       </thead>
@@ -58,15 +59,16 @@
               </a>
             </td>
             <td class="muted nowrap">{{ item.team_name }}</td>
-            <td class="num">{{ item.seasons }}</td>
-            <td class="num">{{ item.starts|num }}</td>
+            <td class="num">{{ item.titles|num }}</td>
             <td class="num">{{ item.wins|num }}</td>
             <td class="num">{{ item.podiums|num }}</td>
             <td class="num strong">{{ item.points|num }}</td>
+            <td class="num">{{ item.seasons }}</td>
+            <td class="num">{{ item.starts|num }}</td>
             <td class="muted nowrap">{{ item.years|year_ranges }}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="8" class="no-data">No drivers match that search.</td></tr>
+          <tr><td colspan="9" class="no-data">No drivers match that search.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -88,7 +90,7 @@
         var form = document.getElementById('drivers-form');
         var sortInput = document.getElementById('sort');
         if (!form || !sortInput) return;
-        var current = sortInput.value || 'wins';
+        var current = sortInput.value || 'titles';
         document.querySelectorAll('.sort-head[data-sort]').forEach(function (btn) {
           var key = btn.getAttribute('data-sort');
           btn.classList.toggle('active', key === current);

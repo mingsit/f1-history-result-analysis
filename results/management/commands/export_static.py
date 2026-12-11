@@ -127,6 +127,10 @@ class Command(BaseCommand):
             'driver_lookup': {item['key']: item['name'] for item in driver_items},
             'race_names': race_names,
             'numbers': stats.driver_numbers(),
+            'wdc_drivers': {
+                year: driver_id
+                for year, driver_id in stats.champion_driver_ids().items()
+            },
             'rounds_by_year': rounds_by_year,
             'representative_teams': representative,
             'summary': summary,

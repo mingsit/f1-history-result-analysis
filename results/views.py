@@ -108,8 +108,31 @@ def dashboard(request):
     chart_height = max(320, len(chart_items) * 30)
 
     top_driver_ids = [item['key'] for item in chart_items]
-    trend = stats.season_metric_totals(year_from, year_to, driver_ids=top_driver_ids)
-    trend.update({
+    series = stats.driver_race_series(year_from, year_to, driver_ids=top_driver_ids)
+    chart_by_key = {item['key']: item for item in chart_items}
+    order = {key: index for index, key in enumerate(top_driver_ids)}
+    trend_drivers = []
+    for entry in sorted(
+        series['drivers'],
+        key=lambda item: order.get(item['key'], len(order)),
+    ):
+        info = chart_by_key.get(entry['key'])
+        if not info:
+            continue
+        # Reuse the bar-chart colour so each trend line matches its bar.
+        color = (info.get('color') or '').strip() or '#8ec5ff'
+        trend_drivers.append({
+            'key': entry['key'],
+            'name': info['name'],
+            'color': color,
+            'years': entry['years'],
+            'win': entry['win'],
+            'podium': entry['podium'],
+            'point': entry['point'],
+        })
+    trend = {
+        'labels': series['labels'],
+        'drivers': trend_drivers,
         'mode': mode,
         'metric': {
             'win': 'Wins',
@@ -117,18 +140,14 @@ def dashboard(request):
             'point': 'Adjusted points',
         }[mode],
         'unit': {
-            'win': ' wins',
-            'podium': ' podiums',
-            'point': ' adjusted pts',
-        }[mode],
-        'color': {
-            'win': '#ffd166',
-            'podium': '#39d98a',
-            'point': '#8ec5ff',
+            'win': ' wins per race',
+            'podium': ' podiums per race',
+            'point': ' adjusted pts per race',
         }[mode],
         'window': 20,
-        'driver_count': len(top_driver_ids),
-    })
+        'driver_count': len(trend_drivers),
+        'point_max': max(stats.POINT_SYSTEM),
+    }
 
     context = {
         'active': 'dashboard',
@@ -353,8 +372,9 @@ def drivers_list(request):
             if needle in normalize_text(item['name']) or needle in normalize_text(item['key'])
         ]
 
-    sort = request.GET.get('sort', 'wins')
+    sort = request.GET.get('sort', 'titles')
     sorters = {
+        'titles': lambda item: (-item['titles'], -item['wins'], -item['podiums'], -item['points'], item['name']),
         'wins': lambda item: (-item['wins'], item['name']),
         'podiums': lambda item: (-item['podiums'], -item['wins'], item['name']),
         'starts': lambda item: (-item['starts'], item['name']),
@@ -362,7 +382,7 @@ def drivers_list(request):
         'name': lambda item: item['name'].lower(),
         'seasons': lambda item: (-item['seasons'], item['name']),
     }
-    items.sort(key=sorters.get(sort, sorters['wins']))
+    items.sort(key=sorters.get(sort, sorters['titles']))
 
     paginator = Paginator(items, 80)
     page_obj = paginator.get_page(request.GET.get('page'))
@@ -373,7 +393,7 @@ def drivers_list(request):
         'total_drivers': len(items),
         'query': query,
         'driver_names': sorted({item['name'] for item in all_drivers}),
-        'sort': sort if sort in sorters else 'wins',
+        'sort': sort if sort in sorters else 'titles',
         'querystring': _query_string(request),
         'query_params': _query_params(request),
         'summary': stats.dataset_summary(),

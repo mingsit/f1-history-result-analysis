@@ -49,8 +49,6 @@
   {% if wdc_mismatch and actual_wdc %}
     <div class="notice" style="margin-top: 12px;">
       <strong>Official WDC:</strong> {{ actual_wdc.name }}.
-      The table above reflects the imported race results, so the standings leader differs from the
-      official Drivers' Championship.
     </div>
   {% endif %}
 {% endif %}
@@ -117,20 +115,25 @@
   </div>
 </div>
 
-{% endblock %}
-
-{% block scripts %}
-  {{ chart|json_script:"standings-chart-data" }}
-  <script>
-    (function () {
-      function draw() {
-        var el = document.getElementById('standings-chart-data');
-        if (!el) return;
-        var data = JSON.parse(el.textContent);
-        if (data.labels.length && data.datasets && data.datasets.length && window.F1Charts) { F1Charts.cumulativeLine('standingsChart', data); }
-      }
+{% comment %}
+Chart data/script live inside the main content so the AJAX season swap replaces
+and re-runs them; otherwise the chart keeps the first season it rendered.
+{% endcomment %}
+{{ chart|json_script:"standings-chart-data" }}
+<script>
+  (function () {
+    function draw() {
+      var el = document.getElementById('standings-chart-data');
+      if (!el) return;
+      var data = JSON.parse(el.textContent);
+      if (data.labels.length && data.datasets && data.datasets.length && window.F1Charts) { F1Charts.cumulativeLine('standingsChart', data); }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', draw);
+    } else {
       draw();
-      window.F1ReinitPage = draw;
-    })();
-  </script>
+    }
+    window.F1ReinitPage = draw;
+  })();
+</script>
 {% endblock %}

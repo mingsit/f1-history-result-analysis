@@ -243,6 +243,7 @@ def get_stat(mode='win', year_from=None, year_to=None, equal_year_weight=False,
     rounds_by_year = _rounds_by_year(year_from, year_to)
     rep_teams = driver_representative_teams()
     numbers = driver_numbers()
+    champion_ids = champion_driver_ids() if group_by == 'driver' else {}
 
     races = {}
     for row in rows:
@@ -345,6 +346,9 @@ def get_stat(mode='win', year_from=None, year_to=None, equal_year_weight=False,
             'team_name': info['team_name'] or '',
             'color': info['color'],
             'value': value,
+            'titles': sum(
+                1 for year in active_years[key] if champion_ids.get(year) == key
+            ),
             'starts': starts[key],
             'wins': wins[key],
             'podiums': podiums[key],
@@ -357,7 +361,10 @@ def get_stat(mode='win', year_from=None, year_to=None, equal_year_weight=False,
             'last_year': max(active_years[key]),
         })
 
-    items.sort(key=lambda item: (-item['value'], -item['wins'], -item['podiums'], -item['weighted_points'], item['name']))
+    items.sort(key=lambda item: (
+        -item['value'], -item['titles'], -item['wins'], -item['podiums'],
+        -item['weighted_points'], item['name'],
+    ))
     for index, item in enumerate(items, start=1):
         item['rank'] = index
 
@@ -472,17 +479,20 @@ def constructor_standings(year):
     return _season_entries(year, 'team')
 
 
-def season_metric_totals(year_from=None, year_to=None, driver_ids=None):
-    """Per-season totals for wins, podiums and adjusted points.
+def driver_race_series(year_from=None, year_to=None, driver_ids=None):
+    """Per-driver race results in chronological order, for moving averages.
 
-    When ``driver_ids`` is provided, only those drivers are counted (used by the
-    dashboard moving-average chart, which scopes to the top bar-chart drivers).
+    ``labels`` lists the seasons present in the range and ``drivers`` holds one
+    entry per driver with parallel ``years`` and stat arrays. Sending race-level
+    values (rather than a pre-computed average) lets the client rebuild the
+    rolling average when the ``n``-race window changes, without another request.
+
     Shared drives are collapsed to one entry per driver and race (best finish),
     matching ``get_stat()``.
     """
     rows = _rows(year_from=year_from, year_to=year_to)
     if not rows:
-        return {'labels': [], 'win': [], 'podium': [], 'point': []}
+        return {'labels': [], 'drivers': []}
 
     allowed = set(driver_ids) if driver_ids else None
     entries = {}
@@ -495,7 +505,11 @@ def season_metric_totals(year_from=None, year_to=None, driver_ids=None):
         key = (row['year'], row['round'], driver_id)
         entry = entries.get(key)
         if entry is None:
-            entry = {'year': row['year'], 'best_position': None}
+            entry = {
+                'year': row['year'],
+                'round': row['round'],
+                'best_position': None,
+            }
             entries[key] = entry
         position = row['position']
         if position is not None and (
@@ -503,22 +517,31 @@ def season_metric_totals(year_from=None, year_to=None, driver_ids=None):
         ):
             entry['best_position'] = position
 
-    years = sorted({row['year'] for row in rows})
-    totals = {year: {'win': 0, 'podium': 0, 'point': 0.0} for year in years}
-    for entry in entries.values():
-        item = totals[entry['year']]
+    series_by_driver = defaultdict(list)
+    for (year, round_number, driver_id), entry in entries.items():
         position = entry['best_position']
-        if position == 1:
-            item['win'] += 1
-        if position is not None and position <= 3:
-            item['podium'] += 1
-        item['point'] += _latest_points(position)
+        series_by_driver[driver_id].append({
+            'year': year,
+            'round': round_number,
+            'win': 1 if position == 1 else 0,
+            'podium': 1 if position is not None and position <= 3 else 0,
+            'point': round(_latest_points(position), 3),
+        })
+
+    drivers = []
+    for driver_id, series in series_by_driver.items():
+        series.sort(key=lambda item: (item['year'], item['round']))
+        drivers.append({
+            'key': driver_id,
+            'years': [item['year'] for item in series],
+            'win': [item['win'] for item in series],
+            'podium': [item['podium'] for item in series],
+            'point': [item['point'] for item in series],
+        })
 
     return {
-        'labels': years,
-        'win': [totals[year]['win'] for year in years],
-        'podium': [totals[year]['podium'] for year in years],
-        'point': [round(totals[year]['point'], 3) for year in years],
+        'labels': sorted({row['year'] for row in rows}),
+        'drivers': drivers,
     }
 
 
@@ -533,16 +556,13 @@ def season_cumulative_points(year, top_n=8):
         points[(row['driver_id'], row['round'])] += row['points'] or 0
 
     datasets = []
-    used_colors = set()
-    spare_colors = ['#ffd166', '#39d98a', '#c9d1e0', '#9b59b6', '#f05c7a', '#00a1e8', '#d08a5a', '#8e9aaf']
+    team_order = defaultdict(int)
     for standing in standings:
-        color = standing['color']
-        if color.lower() in used_colors:
-            color = next(
-                (candidate for candidate in spare_colors if candidate.lower() not in used_colors),
-                color,
-            )
-        used_colors.add(color.lower())
+        # Lines keep the team colour; same-team drivers alternate solid/dotted
+        # in standings order (1st solid, 2nd dotted, 3rd solid, ...).
+        team = standing.get('team_name') or standing['color']
+        dash = [2, 3] if team_order[team] % 2 else []
+        team_order[team] += 1
         running = 0.0
         data = []
         for round_number in rounds:
@@ -550,7 +570,8 @@ def season_cumulative_points(year, top_n=8):
             data.append(round(running, 2))
         datasets.append({
             'label': standing['name'],
-            'color': color,
+            'color': standing['color'],
+            'dash': dash,
             'data': data,
         })
     return {
@@ -835,17 +856,22 @@ def entity_directory(group_by='driver'):
     if group_by == 'driver':
         representative = driver_representative_teams()
         numbers = driver_numbers()
+        champion_ids = champion_driver_ids()
         for item in result:
             team = representative.get(item['key'])
             if team:
                 item['team_name'] = team['team_name']
                 item['color'] = team['color']
             item['number'] = numbers.get(item['key'], '')
+            item['titles'] = sum(
+                1 for year in item['years'] if champion_ids.get(year) == item['key']
+            )
     else:
         for item in result:
             item['number'] = ''
+            item['titles'] = 0
 
-    result.sort(key=lambda item: (-item['wins'], -item['starts'], item['name']))
+    result.sort(key=lambda item: (-item['titles'], -item['wins'], -item['starts'], item['name']))
     for index, item in enumerate(result, start=1):
         item['rank'] = index
     return result
@@ -857,7 +883,7 @@ def clear_cache():
         _rounds_by_year, get_stat, season_standings, constructor_standings,
         season_cumulative_points, driver_career, available_years,
         dataset_summary, entity_directory, driver_representative_teams,
-        driver_numbers, actual_wdc, _wdc_table,
+        driver_numbers, actual_wdc, champion_driver_ids, _wdc_table,
     ):
         func.cache_clear()
     race_names.clear_cache()
@@ -942,13 +968,12 @@ def actual_wdc(year):
     return {'name': name, 'season': int(year)}
 
 
-def is_actual_wdc(year, driver_name):
-    """True when ``driver_name`` is the official champion for ``year``."""
-    official = actual_wdc(year)
-    if not official or not driver_name:
+def _name_matches(official_name, candidate_name):
+    """Compare two driver names, tolerating aliases and middle-name differences."""
+    target = _fold_name(official_name)
+    candidate = _fold_name(candidate_name)
+    if not target or not candidate:
         return False
-    target = _fold_name(official['name'])
-    candidate = _fold_name(driver_name)
     if candidate == target:
         return True
     for alias in _WDC_ALIASES.get(target, []):
@@ -957,11 +982,38 @@ def is_actual_wdc(year, driver_name):
     # Tolerate middle-name differences (e.g. "Juan Fangio" vs "Juan Manuel Fangio").
     official_tokens = target.split()
     candidate_tokens = candidate.split()
-    if (
+    return (
         len(official_tokens) >= 2
         and len(candidate_tokens) >= 2
         and official_tokens[0] == candidate_tokens[0]
         and official_tokens[-1] == candidate_tokens[-1]
-    ):
-        return True
-    return False
+    )
+
+
+def is_actual_wdc(year, driver_name):
+    """True when ``driver_name`` is the official champion for ``year``."""
+    official = actual_wdc(year)
+    if not official or not driver_name:
+        return False
+    return _name_matches(official['name'], driver_name)
+
+
+@lru_cache(maxsize=1)
+def champion_driver_ids():
+    """Season -> driver id of the official champion, when present in the data."""
+    names_by_year = defaultdict(dict)
+    for row in _rows():
+        driver_id = row['driver_id']
+        name = row['driver_name']
+        if driver_id and name:
+            names_by_year[row['year']][_fold_name(name)] = driver_id
+    champion_ids = {}
+    for year, names in names_by_year.items():
+        official = actual_wdc(year)
+        if not official:
+            continue
+        for folded_name, driver_id in names.items():
+            if _name_matches(official['name'], folded_name):
+                champion_ids[year] = driver_id
+                break
+    return champion_ids

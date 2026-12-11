@@ -70,7 +70,7 @@
             </td>
             <td>
               <a class="driver-link" href="{% url 'driver_detail' row.driver_id %}">
-                <span class="team-dot" style="--team-color: {{ row.color }}"></span>{{ row.driver_name }}
+                <span class="number-badge" style="--team-color: {{ row.color }}">{{ row.driver_number|default:'—' }}</span>{{ row.driver_name }}
               </a>
             </td>
             <td class="muted nowrap">{{ row.team_name }}</td>

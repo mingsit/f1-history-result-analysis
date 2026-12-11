@@ -84,16 +84,22 @@
     <div class="more-charts-body">
       <div class="more-charts-head">
         <div>
-          <h3 id="trend-title">{{ trend.metric }} by season</h3>
-          <p id="trend-sub">Moving average of top 20 drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
-        </div>
-        <div class="field narrow">
-          <label for="moving-window">Moving average window</label>
-          <input type="number" id="moving-window" min="5" max="100" step="1" value="20" inputmode="numeric">
+          <div class="trend-title-row">
+            <h3 id="trend-title">{{ trend.metric }} rolling average by season</h3>
+            <div class="field narrow">
+              <label for="moving-window">Races per average</label>
+              <input type="number" id="moving-window" min="1" max="200" step="1" value="{{ trend.window|default:20 }}" inputmode="numeric">
+            </div>
+          </div>
+          <p id="trend-sub">Click a driver below to hide or show their line.</p>
         </div>
       </div>
       <div class="chart-box" style="height: 320px;">
-        <canvas id="trendChart" aria-label="{{ trend.metric }} by season with moving average" role="img"></canvas>
+        <canvas id="trendChart" aria-label="{{ trend.metric }} rolling average by season" role="img"></canvas>
+      </div>
+      <div class="trend-controls">
+        <button type="button" class="trend-toggle-all" id="trend-toggle-all" aria-pressed="false">Hide all</button>
+        <div class="trend-driver-toggles" id="trend-driver-toggles" aria-label="Toggle drivers"></div>
       </div>
     </div>
   </details>
@@ -116,12 +122,12 @@
           <th>Driver</th>
           <th>Team</th>
           <th class="num" id="dashboard-stat-header" title="{{ metric_label }}">STATISTIC</th>
+          <th class="num">Titles</th>
           <th class="num">Wins</th>
           <th class="num">Podiums</th>
-          <th class="num">Starts</th>
-          <th class="num">Seasons</th>
           <th class="num" title="Points under the latest 25-18-15-12-10-8-6-4-2-1 system">Adjusted pts</th>
-          <th>Active</th>
+          <th class="num">Seasons</th>
+          <th class="num">Starts</th>
         </tr>
       </thead>
       <tbody id="dashboard-body">
@@ -135,12 +141,12 @@
             </td>
             <td class="muted">{{ item.team_name }}</td>
             <td class="num strong" title="{{ item.value|num }}{{ tooltip_suffix }}">{{ item.value|num }}</td>
+            <td class="num">{{ item.titles|num }}</td>
             <td class="num">{{ item.wins|num }}</td>
             <td class="num">{{ item.podiums|num }}</td>
-            <td class="num">{{ item.starts|num }}</td>
-            <td class="num">{{ item.seasons|num }}</td>
             <td class="num">{{ item.weighted_points|num }}</td>
-            <td class="muted nowrap">{{ item.years|year_ranges }}</td>
+            <td class="num">{{ item.seasons|num }}</td>
+            <td class="num">{{ item.starts|num }}</td>
           </tr>
         {% empty %}
           <tr><td colspan="10" class="no-data">No results to display.</td></tr>
@@ -161,15 +167,18 @@
       function drawTrend() {
         var trendData = parseData('trend-chart-data'); var movingWindow = document.getElementById('moving-window');
         if (!trendData || !window.F1Charts || !window.F1Charts.trendLine) { return; }
-        window.F1Charts.trendLine('trendChart', { labels: trendData.labels, values: trendData[trendData.mode] || [], color: trendData.color, axisLabel: trendData.metric, suffix: trendData.unit }, movingWindow ? movingWindow.value : 20);
+        window.F1Charts.trendLine('trendChart', trendData, movingWindow ? movingWindow.value : 20, 'trend-driver-toggles');
       }
       function bindTrendWindow() {
         if (window.F1_PAGE) { return; }
         var movingWindow = document.getElementById('moving-window'); if (!movingWindow || movingWindow.dataset.bound === '1') { return; }
         movingWindow.dataset.bound = '1'; movingWindow.addEventListener('input', drawTrend);
-        movingWindow.addEventListener('change', function () { var value = parseInt(movingWindow.value, 10); if (!value || value < 5) { value = 5; } if (value > 100) { value = 100; } movingWindow.value = String(value); drawTrend(); });
+        movingWindow.addEventListener('change', function () { var value = parseInt(movingWindow.value, 10); if (!value || value < 1) { value = 1; } if (value > 200) { value = 200; } movingWindow.value = String(value); drawTrend(); });
       }
-      window.F1DashboardTrend = { draw: drawTrend }; drawChart(); drawTrend(); bindTrendWindow();
+      window.F1DashboardTrend = { draw: drawTrend };
+      // On the static export, static-app.js renders the chart from its own data,
+      // so skip this first server-rendered draw to avoid binding stale data.
+      if (!window.F1_PAGE) { drawChart(); drawTrend(); bindTrendWindow(); }
       var average = document.getElementById('average'); var weighting = document.getElementById('weighting'); var field = document.getElementById('threshold-field'); var label = document.getElementById('threshold-label'); var input = document.getElementById('threshold');
       function syncThreshold() { var averaging = average && average.checked; var seasons = weighting && weighting.value === 'year'; if (label) { label.textContent = 'Min. ' + (seasons ? 'seasons' : 'races'); } if (field) { field.hidden = !averaging; } if (input) { input.disabled = !averaging; } }
       if (average) { average.addEventListener('change', syncThreshold); }
@@ -180,24 +189,26 @@
       function swapById(doc, id) { var next = doc.getElementById(id); var current = document.getElementById(id); if (next && current) { current.innerHTML = next.innerHTML; } }
       async function refreshDashboard(idsToSwap) {
         if (!form) { return; }
+        var keepWindow = document.getElementById('moving-window'); var keepValue = keepWindow ? keepWindow.value : null;
+        var keepDetails = document.getElementById('more-charts'); var detailsOpen = keepDetails ? keepDetails.open : false;
         var url = form.getAttribute('action') || window.location.pathname; var params = formParams();
         var res = await fetch(url + '?' + params.toString(), { headers: { 'X-Requested-With': 'fetch' } });
         var html = await res.text(); var doc = new DOMParser().parseFromString(html, 'text/html');
-        var keepWindow = document.getElementById('moving-window'); var keepValue = keepWindow ? keepWindow.value : null;
         idsToSwap.forEach(function (id) { swapById(doc, id); });
+        var nextHeader = doc.getElementById('dashboard-stat-header'); var header = document.getElementById('dashboard-stat-header');
+        if (nextHeader && header) { header.title = nextHeader.title; }
         var newWindow = document.getElementById('moving-window'); if (newWindow && keepValue) { newWindow.value = keepValue; }
+        var newDetails = document.getElementById('more-charts'); if (newDetails) { newDetails.open = detailsOpen; }
         bindTrendWindow(); drawChart(); drawTrend();
       }
-      var chartIds = ['dashboard-chart-title','dashboard-chart-sub','dashboard-chart-pill','dashboard-chart-area','stat-chart-data','trend-chart-data','dashboard-stat-header'];
-      var allIds = chartIds.concat(['dashboard-range-pill','dashboard-table-sub','dashboard-body']);
-      function refreshChartOnly() { return refreshDashboard(chartIds); }
+      var allIds = ['dashboard-chart-title','dashboard-chart-sub','dashboard-chart-pill','dashboard-chart-area','stat-chart-data','trend-chart-data','dashboard-stat-header','dashboard-range-pill','dashboard-table-sub','dashboard-body'];
       function refreshAll() { return refreshDashboard(allIds); }
       // On the static export, static-app.js filters the embedded data in the
       // browser; fetching the server-rendered page here would overwrite it.
       if (form && !window.F1_PAGE) {
         form.addEventListener('submit', function (event) { event.preventDefault(); refreshAll().catch(console.error); });
-        ['mode','weighting','average','threshold'].forEach(function (id) { var el = document.getElementById(id); if (!el) { return; } el.addEventListener('change', function () { syncThreshold(); refreshChartOnly().catch(console.error); }); });
-        form.querySelectorAll('[data-value-for]').forEach(function (el) { el.addEventListener('change', function () { setTimeout(function () { syncThreshold(); refreshChartOnly().catch(console.error); }, 0); }); });
+        ['mode','weighting','average','threshold'].forEach(function (id) { var el = document.getElementById(id); if (!el) { return; } el.addEventListener('change', function () { syncThreshold(); refreshAll().catch(console.error); }); });
+        form.querySelectorAll('[data-value-for]').forEach(function (el) { el.addEventListener('change', function () { setTimeout(function () { syncThreshold(); refreshAll().catch(console.error); }, 0); }); });
         ['year_from','year_to'].forEach(function (id) {
           var el = document.getElementById(id);
           if (!el) { return; }

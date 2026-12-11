@@ -694,12 +694,12 @@
   }
 
   /* --------------------------------------------------------------- drivers */
-  var DRIVER_SORTS = { wins: true, podiums: true, starts: true, points: true, name: true, seasons: true };
+  var DRIVER_SORTS = { titles: true, wins: true, podiums: true, starts: true, points: true, name: true, seasons: true };
 
   function cleanDrivers(state) {
     return {
       q: String(state.q || '').trim(),
-      sort: DRIVER_SORTS[state.sort] ? state.sort : 'wins',
+      sort: DRIVER_SORTS[state.sort] ? state.sort : 'titles',
       page: Math.max(1, parseInt(state.page, 10) || 1)
     };
   }
@@ -730,7 +730,7 @@
         return left < right ? -1 : (left > right ? 1 : 0);
       };
     }
-    var field = sort === 'starts' ? 'starts' : (sort === 'points' ? 'points' : (sort === 'seasons' ? 'seasons' : (sort === 'podiums' ? 'podiums' : 'wins')));
+    var field = sort === 'titles' ? 'titles' : (sort === 'starts' ? 'starts' : (sort === 'points' ? 'points' : (sort === 'seasons' ? 'seasons' : (sort === 'podiums' ? 'podiums' : 'wins'))));
     return function (first, second) {
       if (second[field] !== first[field]) {
         return second[field] - first[field];
@@ -755,7 +755,7 @@
 
   function driverRowsHTML(items) {
     if (!items.length) {
-      return '<tr><td colspan="8" class="no-data">No drivers match that search.</td></tr>';
+      return '<tr><td colspan="9" class="no-data">No drivers match that search.</td></tr>';
     }
     return items.map(function (item) {
       return (
@@ -768,11 +768,12 @@
             '</a>' +
           '</td>' +
           '<td class="muted nowrap">' + esc(item.team_name) + '</td>' +
-          '<td class="num">' + item.seasons + '</td>' +
-          '<td class="num">' + num(item.starts) + '</td>' +
+          '<td class="num">' + num(item.titles) + '</td>' +
           '<td class="num">' + num(item.wins) + '</td>' +
           '<td class="num">' + num(item.podiums) + '</td>' +
           '<td class="num strong">' + num(item.points) + '</td>' +
+          '<td class="num">' + item.seasons + '</td>' +
+          '<td class="num">' + num(item.starts) + '</td>' +
           '<td class="muted nowrap">' + esc(yearRanges(item.years)) + '</td>' +
         '</tr>'
       );
@@ -813,7 +814,7 @@
       body.innerHTML = driverRowsHTML(pageItems);
       var sub = byId('drivers-sub');
       if (sub) {
-        sub.textContent = num(total) + ' drivers have started a world championship race.';
+        sub.textContent = num(total) + ' drivers have started a Grand Prix.';
       }
       var pill = byId('drivers-pill');
       if (pill) {
@@ -823,6 +824,9 @@
       if (pager) {
         pager.innerHTML = pages > 1 ? paginationHTML(state, state.page, pages) : '';
       }
+      document.querySelectorAll('.sort-head[data-sort]').forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-sort') === state.sort);
+      });
       syncDriversForm(state);
       markReady();
     }
@@ -935,6 +939,7 @@
     var roundsByYear = meta.rounds_by_year || {};
     var representative = meta.representative_teams || {};
     var numbers = meta.numbers || {};
+    var wdcDrivers = meta.wdc_drivers || {};
     var races = Object.create(null);
 
     rows.forEach(function (row) {
@@ -1059,6 +1064,9 @@
         team_name: labels[key].team_name,
         color: labels[key].color,
         value: value,
+        titles: years.filter(function (year) {
+          return wdcDrivers[year] === key;
+        }).length,
         starts: starts[key],
         wins: wins[key],
         podiums: podiums[key],
@@ -1073,6 +1081,9 @@
     items.sort(function (first, second) {
       if (second.value !== first.value) {
         return second.value - first.value;
+      }
+      if (second.titles !== first.titles) {
+        return second.titles - first.titles;
       }
       if (second.wins !== first.wins) {
         return second.wins - first.wins;
@@ -1091,30 +1102,24 @@
     return items;
   }
 
-  function seasonTrend(rows, state, driverIds) {
+  function seasonTrend(rows, state, chartItems) {
+    var allowed = Object.create(null);
+    chartItems.forEach(function (item) { allowed[item.key] = true; });
+
     var races = Object.create(null);
     var seenYears = Object.create(null);
-    var allowed = null;
-    if (driverIds && driverIds.length) {
-      allowed = Object.create(null);
-      driverIds.forEach(function (id) { allowed[id] = true; });
-    }
-
     rows.forEach(function (row) {
       if (row.year < state.year_from || row.year > state.year_to) {
         return;
       }
       seenYears[row.year] = true;
-      if (!row.driver_id) {
-        return;
-      }
-      if (allowed && !allowed[row.driver_id]) {
+      if (!row.driver_id || !allowed[row.driver_id]) {
         return;
       }
       var key = row.year + '|' + row.round + '|' + row.driver_id;
       var entry = races[key];
       if (!entry) {
-        entry = { year: row.year, best: null };
+        entry = { year: row.year, round: row.round, driver_id: row.driver_id, best: null };
         races[key] = entry;
       }
       if (row.position !== null && row.position !== undefined) {
@@ -1128,35 +1133,38 @@
       return parseInt(year, 10);
     }).sort(function (first, second) { return first - second; });
 
-    var totals = Object.create(null);
-    years.forEach(function (year) {
-      totals[year] = { win: 0, podium: 0, point: 0 };
-    });
-
+    var entriesByDriver = Object.create(null);
     Object.keys(races).forEach(function (key) {
       var entry = races[key];
-      var item = totals[entry.year];
-      if (!item) {
-        return;
+      var list = entriesByDriver[entry.driver_id];
+      if (!list) {
+        list = [];
+        entriesByDriver[entry.driver_id] = list;
       }
-      var position = entry.best;
-      if (position === 1) {
-        item.win += 1;
-      }
-      if (position !== null && position <= 3) {
-        item.podium += 1;
-      }
-      if (position !== null && position <= 10) {
-        item.point += POINT_SYSTEM[position - 1];
-      }
+      list.push(entry);
     });
 
-    return {
-      labels: years,
-      win: years.map(function (year) { return totals[year].win; }),
-      podium: years.map(function (year) { return totals[year].podium; }),
-      point: years.map(function (year) { return Math.round(totals[year].point * 1000) / 1000; })
-    };
+    var drivers = chartItems.map(function (item) {
+      var list = entriesByDriver[item.key] || [];
+      list.sort(function (first, second) {
+        return first.year - second.year || first.round - second.round;
+      });
+      return {
+        key: item.key,
+        name: item.name,
+        color: item.color,
+        years: list.map(function (entry) { return entry.year; }),
+        win: list.map(function (entry) { return entry.best === 1 ? 1 : 0; }),
+        podium: list.map(function (entry) {
+          return entry.best !== null && entry.best <= 3 ? 1 : 0;
+        }),
+        point: list.map(function (entry) {
+          return entry.best !== null && entry.best <= 10 ? POINT_SYSTEM[entry.best - 1] : 0;
+        })
+      };
+    });
+
+    return { labels: years, drivers: drivers };
   }
 
   function trendPayload(trend, state) {
@@ -1166,43 +1174,36 @@
       point: 'Adjusted points'
     };
     var units = {
-      win: ' wins',
-      podium: ' podiums',
-      point: ' adjusted pts'
-    };
-    var colors = {
-      win: '#ffd166',
-      podium: '#39d98a',
-      point: '#8ec5ff'
+      win: ' wins per race',
+      podium: ' podiums per race',
+      point: ' adjusted pts per race'
     };
     return {
       labels: trend.labels,
-      values: trend[state.mode] || trend.win,
-      color: colors[state.mode],
-      axisLabel: labels[state.mode],
-      suffix: units[state.mode],
-      metric: labels[state.mode]
+      drivers: trend.drivers,
+      mode: state.mode,
+      metric: labels[state.mode],
+      unit: units[state.mode],
+      point_max: Math.max.apply(null, POINT_SYSTEM)
     };
   }
 
-  function renderTrend(rows, state, topDriverIds) {
+  function renderTrend(rows, state, chartItems) {
     if (!window.F1Charts || !window.F1Charts.trendLine) {
       return;
     }
-    var trend = seasonTrend(rows, state, topDriverIds);
+    var trend = seasonTrend(rows, state, chartItems);
     var payload = trendPayload(trend, state);
     var title = byId('trend-title');
     var sub = byId('trend-sub');
     var input = byId('moving-window');
     if (title) {
-      title.textContent = payload.metric + ' by season';
+      title.textContent = payload.metric + ' rolling average by season';
     }
     if (sub) {
-      sub.textContent = 'Moving average of top ' + (topDriverIds ? topDriverIds.length : 20) + ' drivers by ' +
-        (DASHBOARD_MODES[state.mode] ? DASHBOARD_MODES[state.mode].label.toLowerCase() : state.mode) + ', ' +
-        state.year_from + ' – ' + state.year_to + '.';
+      sub.textContent = 'Click a driver below to hide or show their line.';
     }
-    window.F1Charts.trendLine('trendChart', payload, input ? input.value : 20);
+    window.F1Charts.trendLine('trendChart', payload, input ? input.value : 20, 'trend-driver-toggles');
   }
 
   function ensureStatCanvas(box) {
@@ -1251,12 +1252,12 @@
           '</td>' +
           '<td class="muted">' + esc(item.team_name) + '</td>' +
           '<td class="num strong" title="' + esc(num(item.value) + suffix) + '">' + num(item.value) + '</td>' +
+          '<td class="num">' + num(item.titles) + '</td>' +
           '<td class="num">' + num(item.wins) + '</td>' +
           '<td class="num">' + num(item.podiums) + '</td>' +
-          '<td class="num">' + num(item.starts) + '</td>' +
-          '<td class="num">' + num(item.seasons) + '</td>' +
           '<td class="num">' + num(item.weighted_points) + '</td>' +
-          '<td class="muted nowrap">' + esc(yearRanges(item.years)) + '</td>' +
+          '<td class="num">' + num(item.seasons) + '</td>' +
+          '<td class="num">' + num(item.starts) + '</td>' +
         '</tr>'
       );
     }).join('');
@@ -1305,7 +1306,7 @@
     updateThresholdUI(state);
   }
 
-  function renderDashboard(rows, meta, state, chartOnly) {
+  function renderDashboard(rows, meta, state) {
     var items = getStat(rows, meta, state);
     var metric = dashboardMetric(state);
     var chartItems = items.slice(0, 20);
@@ -1321,7 +1322,7 @@
         metric.label.toLowerCase() + ', ' + state.year_from + ' – ' + state.year_to + '.';
     }
     var rangePill = byId('dashboard-range-pill');
-    if (rangePill && !chartOnly) {
+    if (rangePill) {
       rangePill.textContent = state.year_from + ' – ' + state.year_to;
     }
     var chartPill = byId('dashboard-chart-pill');
@@ -1351,18 +1352,17 @@
       }
     }
 
-    var topDriverIds = chartItems.map(function (item) { return item.key; });
     window.F1DashboardTrend = {
-      draw: function () { renderTrend(rows, state, topDriverIds); }
+      draw: function () { renderTrend(rows, state, chartItems); }
     };
-    renderTrend(rows, state, topDriverIds);
+    renderTrend(rows, state, chartItems);
 
     var body = byId('dashboard-body');
-    if (body && !chartOnly) {
+    if (body) {
       body.innerHTML = dashboardRowsHTML(tableItems, metric.suffix);
     }
     var tableSub = byId('dashboard-table-sub');
-    if (tableSub && !chartOnly) {
+    if (tableSub) {
       tableSub.textContent = 'Showing top ' + tableItems.length + ' of ' + num(items.length) +
         ' drivers. The most successful stint determines driver\'s representing team.';
     }
@@ -1387,23 +1387,10 @@
       renderDashboard(rows, meta, state);
     }
 
-    function renderChartOnly() {
-      if (!rows || !meta || !state) {
-        return;
-      }
-      renderDashboard(rows, meta, state, true);
-    }
-
     function go(next) {
       state = cleanDashboard(next, meta);
       navigate(state);
       render();
-    }
-
-    function goChart(next) {
-      state = cleanDashboard(next, meta);
-      navigate(state);
-      renderChartOnly();
     }
 
     form.addEventListener('submit', function (event) {
@@ -1412,19 +1399,19 @@
         go(dashboardFromForm(form, meta));
       }
     });
-    // Auto-refresh: statistic controls redraw the chart; the season range
-    // refreshes the chart, leaderboard and pills (mirrors the Django page).
+    // Auto-refresh: statistic and weighting controls refresh the chart,
+    // leaderboard and pills (mirrors the Django page).
     ['mode', 'weighting', 'average', 'threshold'].forEach(function (id) {
       var el = byId(id);
       if (!el) { return; }
       el.addEventListener('change', function () {
-        if (meta) { goChart(dashboardFromForm(form, meta)); }
+        if (meta) { go(dashboardFromForm(form, meta)); }
       });
     });
     form.querySelectorAll('[data-value-for]').forEach(function (el) {
       el.addEventListener('change', function () {
         setTimeout(function () {
-          if (meta) { goChart(dashboardFromForm(form, meta)); }
+          if (meta) { go(dashboardFromForm(form, meta)); }
         }, 0);
       });
     });
@@ -1444,8 +1431,8 @@
       movingWindow.addEventListener('input', drawTrendWindow);
       movingWindow.addEventListener('change', function () {
         var value = parseInt(movingWindow.value, 10);
-        if (!value || value < 5) { value = 5; }
-        if (value > 100) { value = 100; }
+        if (!value || value < 1) { value = 1; }
+        if (value > 200) { value = 200; }
         movingWindow.value = String(value);
         drawTrendWindow();
       });
