@@ -1,0 +1,29 @@
+{% if heatmap.total %}
+  <div class="heatmap-wrap">
+    <table class="heatmap-table">
+      <thead>
+        <tr>
+          <th class="heat-corner" scope="col"><span>Finish</span><span>Grid</span></th>
+          {% for label in heatmap.grid_labels %}
+            <th scope="col">{{ label }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in heatmap.rows %}
+          <tr>
+            <th scope="row">{{ row.label }}</th>
+            {% for cell in row.cells %}
+              <td class="heat-cell{% if cell.count %} filled{% endif %}"
+                  {% if cell.count %}style="--heat: {{ cell.alpha }}" title="{{ cell.count }} entries · {{ cell.pct }}% of filtered results"{% endif %}>
+                {% if cell.count %}{{ cell.count }}{% endif %}
+              </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <div class="no-data">No classifications match these filters.</div>
+{% endif %}

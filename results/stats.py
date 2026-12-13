@@ -611,6 +611,178 @@ def driver_peak_order(year_from=None, year_to=None, mode='win', window=20):
     return tuple(key for key, _peak in ranking)
 
 
+@lru_cache(maxsize=1)
+def teammate_network(hub_limit=20, hops=2):
+    """Return the teammate graph around the drivers with the most active seasons.
+
+    * Hubs are the ``hub_limit`` drivers with the most distinct seasons, with
+      starts and name breaking ties.
+    * Two drivers are linked when they started at least one race for the same
+      team in the same season.
+    * Link weight is the number of races they started together divided by the
+      season length, summed across every season they were teammates. A pair
+      that started 12 of 24 races together therefore contributes ``0.5``; a
+      pair that started 6 of 7 contributes ``0.857``. Each season counts once,
+      so short and long seasons are weighted equally.
+    * Only nodes within ``hops`` teammate links of a hub are included. The
+      browser starts with the hubs visible and expands one hop per
+      double-click.
+    """
+    items = entity_directory(group_by='driver')
+    by_key = {item['key']: item for item in items}
+    rounds_by_year = _rounds_by_year()
+
+    # (year, team) -> driver -> rounds they started for that team. A missing
+    # grid slot marks the handful of entries that never took the start
+    # ("Withdrew" / "Illness"), so they should not count as shared races.
+    team_seasons = defaultdict(lambda: defaultdict(set))
+    for row in _rows():
+        if not row['driver_id'] or not row['team_id']:
+            continue
+        if row['grid_position'] is None:
+            continue
+        team_seasons[(row['year'], row['team_id'])][row['driver_id']].add(
+            row['round']
+        )
+
+    pair_weights = defaultdict(float)
+    pair_seasons = defaultdict(set)
+    adjacency = defaultdict(set)
+
+    for (year, _team_id), starters in team_seasons.items():
+        season_rounds = rounds_by_year.get(year) or max(
+            (max(rounds) for rounds in starters.values()), default=1
+        )
+        keys = list(starters)
+        for first_index, first in enumerate(keys):
+            for second in keys[first_index + 1:]:
+                shared = len(starters[first] & starters[second])
+                if not shared:
+                    continue
+                pair = tuple(sorted((first, second)))
+                pair_weights[pair] += shared / season_rounds
+                pair_seasons[pair].add(year)
+                adjacency[first].add(second)
+                adjacency[second].add(first)
+
+    hubs = sorted(
+        items,
+        key=lambda item: (-item['seasons'], -item['starts'], item['name'].lower()),
+    )[:hub_limit]
+    hub_keys = [item['key'] for item in hubs]
+
+    # Keep the hubs and everyone within ``hops`` teammate links of them.
+    included = set(hub_keys)
+    frontier = set(hub_keys)
+    for _hop in range(max(1, hops)):
+        following = set()
+        for key in frontier:
+            following.update(adjacency.get(key, ()))
+        following -= included
+        included.update(following)
+        frontier = following
+        if not frontier:
+            break
+
+    nodes = []
+    for key in sorted(included):
+        item = by_key.get(key, {})
+        nodes.append({
+            'key': key,
+            'name': item.get('name') or key,
+            'color': item.get('color') or team_color('', key),
+            'seasons': item.get('seasons', 0),
+            'starts': item.get('starts', 0),
+            'first_year': item.get('first_year'),
+            'last_year': item.get('last_year'),
+            'titles': item.get('titles', 0),
+        })
+
+    edges = []
+    for pair in sorted(pair_weights):
+        first, second = pair
+        if first not in included or second not in included:
+            continue
+        edges.append({
+            'a': first,
+            'b': second,
+            'weight': round(pair_weights[pair], 4),
+            'seasons': sorted(pair_seasons[pair]),
+        })
+
+    return {
+        'nodes': nodes,
+        'edges': edges,
+        'hubs': hub_keys,
+        'initial': list(hub_keys),
+        'hub_limit': hub_limit,
+        'hops': hops,
+    }
+
+
+HEATMAP_POSITION_LIMIT = 20
+
+
+def heatmap_counts(rows):
+    """Aggregate ``(grid_position, position)`` pairs into a heatmap matrix.
+
+    ``rows`` is any iterable of mappings with ``grid_position`` and
+    ``position`` keys. The first 20 grid slots and classifications keep their
+    own cell; everything beyond is grouped into ``21+``, unclassified entries
+    form the ``DNF`` row, and missing grid slots are grouped in the ``—``
+    column.
+    """
+    grid_labels = [str(value) for value in range(1, HEATMAP_POSITION_LIMIT + 1)]
+    grid_labels.extend(['21+', '—'])
+    finish_labels = [str(value) for value in range(1, HEATMAP_POSITION_LIMIT + 1)]
+    finish_labels.extend(['21+', 'DNF'])
+
+    grid_index = {label: index for index, label in enumerate(grid_labels)}
+    finish_index = {label: index for index, label in enumerate(finish_labels)}
+    counts = [[0] * len(grid_labels) for _ in finish_labels]
+
+    for row in rows:
+        grid = row['grid_position']
+        position = row['position']
+        if grid is None or grid < 1:
+            grid_label = '—'
+        elif grid > HEATMAP_POSITION_LIMIT:
+            grid_label = '21+'
+        else:
+            grid_label = str(grid)
+        if position is None or position < 1:
+            finish_label = 'DNF'
+        elif position > HEATMAP_POSITION_LIMIT:
+            finish_label = '21+'
+        else:
+            finish_label = str(position)
+        counts[finish_index[finish_label]][grid_index[grid_label]] += 1
+
+    total = sum(sum(line) for line in counts)
+    maximum = max((max(line) for line in counts), default=0)
+    matrix = []
+    for label, line in zip(finish_labels, counts):
+        cells = []
+        for value in line:
+            alpha = 0.0
+            if value and maximum:
+                alpha = round(0.12 + 0.74 * (value / maximum), 3)
+            cells.append({
+                'count': value,
+                'alpha': alpha,
+                'pct': round(value / total * 100, 2) if total else 0.0,
+            })
+        matrix.append({'label': label, 'cells': cells})
+
+    return {
+        'grid_labels': grid_labels,
+        'finish_labels': finish_labels,
+        'rows': matrix,
+        'max_count': maximum,
+        'total': total,
+    }
+
+
 @lru_cache(maxsize=32)
 def season_cumulative_points(year, top_n=8):
     """Cumulative points per round for the top drivers of a season."""
@@ -950,6 +1122,7 @@ def clear_cache():
         season_cumulative_points, driver_career, available_years,
         dataset_summary, entity_directory, driver_representative_teams,
         driver_numbers, actual_wdc, champion_driver_ids, _wdc_table,
+        teammate_network,
     ):
         func.cache_clear()
     race_names.clear_cache()

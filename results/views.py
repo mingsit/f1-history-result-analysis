@@ -134,6 +134,31 @@ TREND_WINDOW_RANGE = {'race': (1, 200), 'month': (12, 60)}
 
 
 def charts(request):
+    """Chart hub with a preview of every chart type."""
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    return render(request, 'results/charts.html', {
+        'active': 'charts',
+        'summary': summary,
+    })
+
+
+def charts_network(request):
+    """Teammate network for the drivers with the most active seasons."""
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    return render(request, 'results/charts_network.html', {
+        'active': 'charts',
+        'summary': summary,
+        'network': stats.teammate_network(),
+    })
+
+
+def charts_rolling_average(request):
     """Rolling-average chart with a race- or month-based window."""
     summary = stats.dataset_summary()
     if not summary['results']:
@@ -274,19 +299,27 @@ def charts(request):
         ),
         'trend': trend,
     }
-    return render(request, 'results/charts.html', context)
+    return render(request, 'results/charts_rolling_average.html', context)
 
 
-def results_list(request):
+def _filtered_results(request, include_round=True, include_grid=True):
+    """Apply the Results filter form to ``RaceResult``.
+
+    The heatmap reuses this with ``include_round`` and ``include_grid`` off:
+    the round is no longer a filter, and the grid position becomes an axis
+    rather than a filter.
+    """
     qs = RaceResult.objects.all()
 
     year = _as_int(request.GET.get('year'))
     if year:
         qs = qs.filter(year=year)
 
-    round_number = _as_int(request.GET.get('round'))
-    if round_number:
-        qs = qs.filter(round=round_number)
+    round_number = None
+    if include_round:
+        round_number = _as_int(request.GET.get('round'))
+        if round_number:
+            qs = qs.filter(round=round_number)
 
     team = request.GET.get('team') or ''
     if team:
@@ -324,11 +357,13 @@ def results_list(request):
         matched_races = [name for name in race_names if needle in normalize_text(name)]
         qs = qs.filter(race_name__in=matched_races)
 
-    grid = _as_int(request.GET.get('grid'))
-    if grid is not None and grid < 1:
-        grid = None
-    if grid is not None:
-        qs = qs.filter(grid_position=grid)
+    grid = None
+    if include_grid:
+        grid = _as_int(request.GET.get('grid'))
+        if grid is not None and grid < 1:
+            grid = None
+        if grid is not None:
+            qs = qs.filter(grid_position=grid)
 
     finish = request.GET.get('finish') or ''
     if finish == 'win':
@@ -349,6 +384,25 @@ def results_list(request):
     else:
         margin_op = ''
 
+    return qs, {
+        'year': year,
+        'round': round_number,
+        'team': team,
+        'driver': driver,
+        'driver_name': driver_name,
+        'query': query,
+        'race': race,
+        'grid': grid,
+        'finish': finish,
+        'margin_op': margin_op,
+        'margin_value': margin_value,
+        'race_names': race_names,
+    }
+
+
+def results_list(request):
+    qs, filters = _filtered_results(request)
+
     qs = qs.order_by(
         '-year', '-round', F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
     )
@@ -365,7 +419,10 @@ def results_list(request):
         {item['name'] for item in stats.entity_directory(group_by='driver')}
     )
 
-    team_name = next((item['name'] for item in teams if item['id'] == team), team)
+    team_name = next(
+        (item['name'] for item in teams if item['id'] == filters['team']),
+        filters['team'],
+    )
 
     context = {
         'active': 'results',
@@ -374,23 +431,51 @@ def results_list(request):
         'years': stats.available_years(),
         'teams': teams,
         'driver_names': driver_names,
-        'race_names': race_names,
-        'year': year,
-        'round': round_number,
-        'team': team,
         'team_name': team_name,
-        'driver': driver,
-        'driver_name': driver_name,
-        'query': query,
-        'race': race,
-        'grid': grid,
-        'finish': finish,
-        'margin_op': margin_op,
-        'margin_value': margin_value,
         'querystring': _query_string(request),
         'query_params': _query_params(request),
+        **filters,
     }
     return render(request, 'results/results.html', context)
+
+
+def charts_heatmap(request):
+    """Grid position against race classification for the filtered entries."""
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    qs, filters = _filtered_results(
+        request, include_round=False, include_grid=False
+    )
+    heatmap = stats.heatmap_counts(
+        qs.values('grid_position', 'position')
+    )
+
+    team_items = stats.entity_directory(group_by='team')
+    teams = sorted(
+        ({'id': item['key'], 'name': item['name']} for item in team_items),
+        key=lambda item: item['name'],
+    )
+    team_name = next(
+        (item['name'] for item in teams if item['id'] == filters['team']),
+        filters['team'],
+    )
+
+    context = {
+        'active': 'charts',
+        'summary': summary,
+        'heatmap': heatmap,
+        'total_results': heatmap['total'],
+        'years': stats.available_years(),
+        'teams': teams,
+        'driver_names': sorted(
+            {item['name'] for item in stats.entity_directory(group_by='driver')}
+        ),
+        'team_name': team_name,
+        **filters,
+    }
+    return render(request, 'results/charts_heatmap.html', context)
 
 
 def race_detail(request, year, round):

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% load f1_extras %}
+
+{% block title %}Grid heatmap · F1 Race Results{% endblock %}
+
+{% block content %}
+<a class="back-link" href="{% url 'charts' %}">← All charts</a>
+
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Grid vs classification</p>
+    <h1><span class="accent">Grid</span> heatmap</h1>
+    <p class="sub" id="heatmap-sub">
+      {{ total_results|num }} classification row{{ total_results|pluralize }} match your filters.
+      Rows are race classification, columns are grid position.
+    </p>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" class="controls" id="heatmap-form" data-ajax-main="1">
+    {% if driver %}<input type="hidden" name="driver" id="heat-driver" value="{{ driver }}">{% endif %}
+    <div class="field grow">
+      <label for="heat-q">Search driver</label>
+      <input type="text" name="q" id="heat-q" value="{{ query }}" placeholder="Type to search a driver…" list="heat-driver-options-list" data-driver-picker="heat-driver-names" autocomplete="off">
+      <datalist id="heat-driver-options-list"></datalist>
+    </div>
+    <div class="field">
+      <label for="heat-year">Season</label>
+      <select name="year" id="heat-year">
+        <option value="">All seasons</option>
+        {% for value in years %}
+          <option value="{{ value }}" {% if value == year %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="heat-finish">Finish</label>
+      <select name="finish" id="heat-finish">
+        <option value="" {% if not finish %}selected{% endif %}>Any finish</option>
+        <option value="win" {% if finish == 'win' %}selected{% endif %}>Wins only</option>
+        <option value="podium" {% if finish == 'podium' %}selected{% endif %}>Podiums</option>
+        <option value="points" {% if finish == 'points' %}selected{% endif %}>Points (top 10)</option>
+      </select>
+    </div>
+    <button class="btn" type="submit">Filter</button>
+    <a class="btn ghost" href="{% url 'charts_heatmap' %}">Reset</a>
+
+    <details class="advanced-filter" {% if team or margin_op or race %}open{% endif %}>
+      <summary>Advanced filters</summary>
+      <div class="controls advanced-controls">
+        <div class="field grow">
+          <label for="heat-race">Race name</label>
+          <input type="text" name="race" id="heat-race" value="{{ race }}" placeholder="Type to filter a race…" list="heat-race-options-list" data-filter-picker="heat-race-names" autocomplete="off">
+          <datalist id="heat-race-options-list"></datalist>
+        </div>
+        <div class="field">
+          <label for="heat-team-input">Team</label>
+          <input type="hidden" name="team" id="heat-team" value="{{ team }}">
+          <input type="text" id="heat-team-input" list="heat-team-options-list" data-filter-picker="heat-team-options-data" data-value-for="heat-team" value="{{ team_name }}" placeholder="All teams" autocomplete="off">
+          <datalist id="heat-team-options-list"></datalist>
+        </div>
+        <div class="field narrow">
+          <label for="heat-margin-op">Winning margin</label>
+          <select name="margin_op" id="heat-margin-op">
+            <option value="" {% if not margin_op %}selected{% endif %}>Any</option>
+            <option value="lt" {% if margin_op == 'lt' %}selected{% endif %}>&lt; than</option>
+            <option value="gt" {% if margin_op == 'gt' %}selected{% endif %}>&gt; than</option>
+          </select>
+        </div>
+        <div class="field narrow" id="heat-margin-field" {% if not margin_op %}hidden{% endif %}>
+          <label for="heat-margin-value">Seconds</label>
+          <input type="number" name="margin_value" id="heat-margin-value" min="0" step="0.001" value="{{ margin_value|default_if_none:'' }}" placeholder="e.g. 2.5" {% if not margin_op %}disabled{% endif %}>
+        </div>
+      </div>
+    </details>
+  </form>
+  <div id="heatmap-driver-hint">
+    {% if driver %}
+      <p class="hint">Filtered to <strong>{{ driver_name }}</strong>.
+        <a class="accent" href="{% url 'charts_heatmap' %}">Clear driver filter</a>
+      </p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card" id="heatmap-card">
+  <div class="card-head">
+    <div>
+      <h2>Grid position vs race classification</h2>
+      <p>Each cell counts the filtered entries for that grid slot and finishing position. Darker cells are more common.</p>
+    </div>
+    <span class="pill" id="heatmap-pill">{{ total_results|num }} rows</span>
+  </div>
+  <div id="heatmap-body">
+    {% include "results/_heatmap_table.html" %}
+  </div>
+  <div class="heatmap-legend">
+    <span>Fewer</span>
+    <i class="heatmap-scale"></i>
+    <span>More</span>
+    <span class="heatmap-legend-note">Max cell: {{ heatmap.max_count|num }}</span>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ driver_names|json_script:"heat-driver-names" }}
+  {{ race_names|json_script:"heat-race-names" }}
+  {{ teams|json_script:"heat-team-options-data" }}
+  <script>
+    (function () {
+      function syncMargin() {
+        var marginOp = document.getElementById('heat-margin-op');
+        var marginValue = document.getElementById('heat-margin-value');
+        var marginField = document.getElementById('heat-margin-field');
+        if (!marginOp || !marginValue || !marginField) return;
+        var active = marginOp.value !== '';
+        marginField.hidden = !active;
+        marginValue.disabled = !active;
+      }
+      syncMargin();
+      var marginOp = document.getElementById('heat-margin-op');
+      if (marginOp) { marginOp.addEventListener('change', syncMargin); }
+      window.F1ReinitPage = function(){ syncMargin(); };
+    })();
+  </script>
+{% endblock %}

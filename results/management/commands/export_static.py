@@ -208,7 +208,22 @@ class Command(BaseCommand):
 
     def export_pages(self):
         self.write_page('index.html', self.render('/'), page='dashboard')
-        self.write_page('charts/index.html', self.render('/charts/'), page='charts')
+        self.write_page('charts/index.html', self.render('/charts/'))
+        self.write_page(
+            'charts/rolling-average/index.html',
+            self.render('/charts/rolling-average/'),
+            page='charts',
+        )
+        self.write_page(
+            'charts/network/index.html',
+            self.render('/charts/network/'),
+            page='charts-network',
+        )
+        self.write_page(
+            'charts/heatmap/index.html',
+            self.render('/charts/heatmap/'),
+            page='charts-heatmap',
+        )
         self.write_page('results/index.html', self.render('/results/'), page='results')
         self.write_page('drivers/index.html', self.render('/drivers/'), page='drivers')
 

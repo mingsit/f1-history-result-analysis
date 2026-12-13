@@ -366,7 +366,8 @@
       window.console.error(error);
     }
     var message = 'The static data could not be loaded. Re-run the export.';
-    var sub = byId('results-sub') || byId('drivers-sub') || byId('dashboard-table-sub');
+    var sub = byId('results-sub') || byId('drivers-sub') ||
+      byId('dashboard-table-sub') || byId('heatmap-sub');
     if (sub) {
       sub.textContent = message;
     }
@@ -1592,6 +1593,298 @@
       .catch(showError);
   }
 
+  /* --------------------------------------------------------------- heatmap */
+  var HEATMAP_LIMIT = 20;
+
+  function cleanHeatmap(state) {
+    var next = cleanResults(state);
+    // The heatmap uses the Results filters minus the round (an axis is not a
+    // filter here) and minus the grid filter (shown on the x-axis instead).
+    next.round = '';
+    next.grid = '';
+    next.page = 1;
+    return next;
+  }
+
+  function readHeatmapState() {
+    var params = new URLSearchParams(window.location.search);
+    return cleanHeatmap({
+      q: paramString(params, 'q'),
+      year: paramString(params, 'year'),
+      finish: paramString(params, 'finish'),
+      team: paramString(params, 'team'),
+      race: paramString(params, 'race'),
+      margin_op: paramString(params, 'margin_op'),
+      margin_value: paramString(params, 'margin_value'),
+      driver: paramString(params, 'driver')
+    });
+  }
+
+  function heatmapFromForm(form) {
+    var data = new FormData(form);
+    function value(name) {
+      var item = data.get(name);
+      return item === null ? '' : String(item);
+    }
+    return cleanHeatmap({
+      q: value('q'),
+      year: value('year'),
+      finish: value('finish'),
+      team: value('team'),
+      race: value('race'),
+      margin_op: value('margin_op'),
+      margin_value: value('margin_value'),
+      driver: value('driver')
+    });
+  }
+
+  function heatmapGridLabel(value) {
+    if (value === null || value === undefined || value < 1) {
+      return '—';
+    }
+    return value > HEATMAP_LIMIT ? '21+' : String(value);
+  }
+
+  function heatmapFinishLabel(value) {
+    if (value === null || value === undefined || value < 1) {
+      return 'DNF';
+    }
+    return value > HEATMAP_LIMIT ? '21+' : String(value);
+  }
+
+  function heatmapMatrix(rows) {
+    var gridLabels = [];
+    var finishLabels = [];
+    var index;
+    for (index = 1; index <= HEATMAP_LIMIT; index += 1) {
+      gridLabels.push(String(index));
+      finishLabels.push(String(index));
+    }
+    gridLabels.push('21+', '—');
+    finishLabels.push('21+', 'DNF');
+
+    var gridIndex = Object.create(null);
+    var finishIndex = Object.create(null);
+    gridLabels.forEach(function (label, position) { gridIndex[label] = position; });
+    finishLabels.forEach(function (label, position) { finishIndex[label] = position; });
+
+    var counts = finishLabels.map(function () {
+      return gridLabels.map(function () { return 0; });
+    });
+
+    rows.forEach(function (row) {
+      var grid = heatmapGridLabel(row.grid_position);
+      var finish = heatmapFinishLabel(row.position);
+      counts[finishIndex[finish]][gridIndex[grid]] += 1;
+    });
+
+    var total = 0;
+    var maximum = 0;
+    counts.forEach(function (line) {
+      line.forEach(function (value) {
+        total += value;
+        if (value > maximum) { maximum = value; }
+      });
+    });
+
+    return {
+      grid_labels: gridLabels,
+      finish_labels: finishLabels,
+      rows: finishLabels.map(function (label, rowIndex) {
+        return {
+          label: label,
+          cells: counts[rowIndex].map(function (value) {
+            return {
+              count: value,
+              alpha: value && maximum
+                ? Math.round((0.12 + 0.74 * (value / maximum)) * 1000) / 1000
+                : 0,
+              pct: total ? Math.round((value / total * 100) * 100) / 100 : 0
+            };
+          })
+        };
+      }),
+      max_count: maximum,
+      total: total
+    };
+  }
+
+  function heatmapTableHTML(matrix) {
+    if (!matrix.total) {
+      return '<div class="no-data">No classifications match these filters.</div>';
+    }
+    var head = '<tr><th class="heat-corner" scope="col"><span>Finish</span><span>Grid</span></th>' +
+      matrix.grid_labels.map(function (label) {
+        return '<th scope="col">' + esc(label) + '</th>';
+      }).join('') + '</tr>';
+    var body = matrix.rows.map(function (row) {
+      var cells = row.cells.map(function (cell) {
+        var classes = 'heat-cell' + (cell.count ? ' filled' : '');
+        var style = cell.count ? ' style="--heat: ' + cell.alpha + '"' : '';
+        var title = cell.count
+          ? ' title="' + esc(cell.count + ' entries · ' + cell.pct + '% of filtered results') + '"'
+          : '';
+        return '<td class="' + classes + '"' + style + title + '>' +
+          (cell.count ? cell.count : '') + '</td>';
+      }).join('');
+      return '<tr><th scope="row">' + esc(row.label) + '</th>' + cells + '</tr>';
+    }).join('');
+    return (
+      '<div class="heatmap-wrap"><table class="heatmap-table">' +
+        '<thead>' + head + '</thead><tbody>' + body + '</tbody>' +
+      '</table></div>'
+    );
+  }
+
+  function syncHeatmapForm(state, meta) {
+    var mapping = {
+      'heat-q': state.q,
+      'heat-year': state.year,
+      'heat-finish': state.finish,
+      'heat-race': state.race,
+      'heat-team': state.team,
+      'heat-margin-op': state.margin_op,
+      'heat-margin-value': state.margin_value
+    };
+    Object.keys(mapping).forEach(function (id) {
+      var input = byId(id);
+      if (input) { input.value = mapping[id]; }
+    });
+
+    var teamInput = byId('heat-team-input');
+    if (teamInput) {
+      var teamName = '';
+      if (state.team) {
+        var teams = (meta && meta.teams) || [];
+        for (var index = 0; index < teams.length; index += 1) {
+          if (teams[index].id === state.team) {
+            teamName = teams[index].name;
+            break;
+          }
+        }
+        teamName = teamName || state.team;
+      }
+      teamInput.value = teamName;
+    }
+
+    var form = byId('heatmap-form');
+    if (form) {
+      var hidden = form.querySelector('input[name="driver"]');
+      if (state.driver) {
+        if (!hidden) {
+          hidden = document.createElement('input');
+          hidden.type = 'hidden';
+          hidden.name = 'driver';
+          hidden.id = 'heat-driver';
+          form.appendChild(hidden);
+        }
+        hidden.value = state.driver;
+      } else if (hidden) {
+        hidden.parentNode.removeChild(hidden);
+      }
+    }
+
+    var marginField = byId('heat-margin-field');
+    var marginValue = byId('heat-margin-value');
+    if (marginField && marginValue) {
+      marginField.hidden = !state.margin_op;
+      marginValue.disabled = !state.margin_op;
+    }
+
+    var advanced = document.querySelector('#heatmap-form .advanced-filter');
+    if (advanced) {
+      advanced.open = Boolean(state.team || state.margin_op || state.race);
+    }
+
+    var hint = byId('heatmap-driver-hint');
+    if (hint) {
+      if (state.driver && meta) {
+        var name = (meta.driver_lookup && meta.driver_lookup[state.driver]) || state.driver;
+        hint.innerHTML = (
+          '<p class="hint">Filtered to <strong>' + esc(name) + '</strong>. ' +
+          '<a class="accent" href="' + esc(base + '/charts/heatmap/') + '">Clear driver filter</a></p>'
+        );
+      } else {
+        hint.innerHTML = '';
+      }
+    }
+  }
+
+  function syncHeatmapMargin() {
+    var marginOp = byId('heat-margin-op');
+    var marginValue = byId('heat-margin-value');
+    var marginField = byId('heat-margin-field');
+    if (!marginOp || !marginValue || !marginField) {
+      return;
+    }
+    var active = marginOp.value !== '';
+    marginField.hidden = !active;
+    marginValue.disabled = !active;
+  }
+
+  function initHeatmap() {
+    var form = byId('heatmap-form');
+    var body = byId('heatmap-body');
+    if (!form || !body) {
+      return;
+    }
+    var rows = null;
+    var meta = null;
+    var state = readHeatmapState();
+
+    function render() {
+      if (!rows || !meta) {
+        return;
+      }
+      var matrix = heatmapMatrix(filterResults(rows, state, meta));
+      body.innerHTML = heatmapTableHTML(matrix);
+      var sub = byId('heatmap-sub');
+      if (sub) {
+        sub.textContent = num(matrix.total) + ' classification row' +
+          (matrix.total === 1 ? '' : 's') + ' match your filters. ' +
+          'Rows are race classification, columns are grid position.';
+      }
+      var pill = byId('heatmap-pill');
+      if (pill) {
+        pill.textContent = num(matrix.total) + ' rows';
+      }
+      var legend = document.querySelector('.heatmap-legend-note');
+      if (legend) {
+        legend.textContent = 'Max cell: ' + num(matrix.max_count);
+      }
+      syncHeatmapForm(state, meta);
+      markReady();
+    }
+
+    function go(next) {
+      state = cleanHeatmap(next);
+      navigate(state);
+      render();
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      go(heatmapFromForm(form));
+    });
+    var marginOp = byId('heat-margin-op');
+    if (marginOp) {
+      marginOp.addEventListener('change', syncHeatmapMargin);
+    }
+    window.addEventListener('popstate', function () {
+      state = readHeatmapState();
+      render();
+    });
+
+    Promise.all([loadJSON('meta.json'), loadJSON('results.json')])
+      .then(function (values) {
+        meta = values[0];
+        rows = values[1];
+        state = readHeatmapState();
+        render();
+      })
+      .catch(showError);
+  }
+
   /* ---------------------------------------------------------------- charts */
   var CHART_DEFAULT_WINDOW = { race: 20, month: 24 };
   var CHART_WINDOW_RANGE = { race: [1, 200], month: [12, 60] };
@@ -1940,6 +2233,8 @@
       initDashboard();
     } else if (pageName === 'charts') {
       initCharts();
+    } else if (pageName === 'charts-heatmap') {
+      initHeatmap();
     }
   }
 

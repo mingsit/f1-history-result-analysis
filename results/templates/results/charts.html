@@ -1,378 +1,62 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Charts · F1 Race Results{% endblock %}
 
 {% block content %}
 <section class="hero">
   <div class="hero-copy">
-    <h1><span class="accent">Rolling</span> average charts</h1>
-    <p class="lede">Track the top drivers' form through a moving window of races or calendar months.</p>
+    <p class="eyebrow">Visual stories</p>
+    <h1><span class="accent">Charts</span> from the results archive</h1>
+    <p class="lede">Three views of Formula 1 history: rolling form, the teammate network, and the grid-to-finish heatmap.</p>
+  </div>
+  <div class="hero-badges">
+    <div class="hero-badge"><strong>{{ summary.seasons }}</strong>seasons</div>
+    <div class="hero-badge"><strong>{{ summary.races }}</strong>races</div>
+    <div class="hero-badge"><strong>{{ summary.drivers }}</strong>drivers</div>
   </div>
 </section>
 
-<div class="card" id="trend-card">
-  <div class="card-head">
-    <div>
-      <h2 id="trend-title">{{ trend.metric }} rolling average by season</h2>
-      <p id="trend-sub">Top {{ trend.driver_count }} drivers by {{ metric_label|lower }}. Click a driver below to hide or show their line.</p>
+<div class="chart-hub-grid">
+  <a class="chart-hub-card" href="{% url 'charts_rolling_average' %}">
+    <figure class="chart-hub-preview">
+      <img src="{% static 'img/chart-rolling-average.svg' %}" alt="Rolling-average line chart preview">
+    </figure>
+    <div class="chart-hub-body">
+      <span class="chart-hub-kicker">Form over time</span>
+      <h2>Rolling average</h2>
+      <p>Follow the leading drivers through a moving race or month window. Switch between wins, podiums and points, then add or hide drivers.</p>
+      <span class="chart-hub-cta">Explore rolling average →</span>
     </div>
-    <span class="pill" id="trend-pill">{{ year_from }} – {{ year_to }}</span>
-  </div>
-  <form method="get" class="controls" id="charts-form">
-    <div class="field">
-      <label for="mode">Statistic</label>
-      <select name="mode" id="mode">
-        <option value="win" {% if mode == 'win' %}selected{% endif %}>Wins</option>
-        <option value="podium" {% if mode == 'podium' %}selected{% endif %}>Podiums</option>
-        <option value="point" {% if mode == 'point' %}selected{% endif %}>Points (latest system)</option>
-      </select>
+  </a>
+
+  <a class="chart-hub-card" href="{% url 'charts_network' %}">
+    <figure class="chart-hub-preview">
+      <img src="{% static 'img/chart-teammate-network.svg' %}" alt="Teammate network graph preview">
+    </figure>
+    <div class="chart-hub-body">
+      <span class="chart-hub-kicker">Careers connected</span>
+      <h2>Teammate network</h2>
+      <p>The drivers with the most active seasons and the teammates around them. Link width shows how much of each season they raced together.</p>
+      <span class="chart-hub-cta">Open the network →</span>
     </div>
-    <div class="field narrow">
-      <label for="year_from">From</label>
-      <input type="number" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
+  </a>
+
+  <a class="chart-hub-card" href="{% url 'charts_heatmap' %}">
+    <figure class="chart-hub-preview">
+      <img src="{% static 'img/chart-grid-heatmap.svg' %}" alt="Grid-to-finish heatmap preview">
+    </figure>
+    <div class="chart-hub-body">
+      <span class="chart-hub-kicker">Grid vs finish</span>
+      <h2>Grid heatmap</h2>
+      <p>Filter the race archive like the Results page, then see where each grid slot tends to finish. Darker cells hold more classified entries.</p>
+      <span class="chart-hub-cta">Open the heatmap →</span>
     </div>
-    <div class="field narrow">
-      <label for="year_to">To</label>
-      <input type="number" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
-    </div>
-    <div class="field">
-      <label for="window_mode">Window by</label>
-      <select name="window_mode" id="window_mode">
-        <option value="race" {% if window_mode == 'race' %}selected{% endif %}>Races</option>
-        <option value="month" {% if window_mode == 'month' %}selected{% endif %}>Months</option>
-      </select>
-    </div>
-    <div class="field narrow window-field">
-      <label for="moving-window" id="moving-window-label">{% if window_mode == 'month' %}Months per average{% else %}Races per average{% endif %}</label>
-      <input type="number" name="window" id="moving-window"
-             min="{% if window_mode == 'month' %}12{% else %}1{% endif %}"
-             max="{% if window_mode == 'month' %}60{% else %}200{% endif %}"
-             step="1" value="{{ window_size }}" inputmode="numeric">
-    </div>
-    <a class="btn ghost" href="{% url 'charts' %}" id="charts-reset">Reset</a>
-    <button type="button" class="btn ghost" id="charts-aggregate">Aggregate time</button>
-    <input type="hidden" name="drivers" id="chart-drivers" value="{{ drivers_param }}">
-  </form>
-  <div class="chart-box" style="height: 420px;">
-    <canvas id="trendChart" aria-label="{{ trend.metric }} rolling average by season" role="img"></canvas>
-  </div>
-  <div class="trend-controls">
-    <div class="trend-toolbar">
-      <button type="button" class="trend-toggle-all" id="trend-toggle-all" aria-pressed="false">Deselect all</button>
-      <button type="button" class="trend-toggle-all" id="trend-remove-unselected">Remove unselected</button>
-      <div class="trend-add-driver">
-        <input type="text" id="chart-driver-input" list="chart-driver-list"
-               data-driver-picker="chart-driver-options" data-value-for="chart-driver-key"
-               placeholder="Add a driver…" autocomplete="off">
-        <datalist id="chart-driver-list"></datalist>
-        <input type="hidden" id="chart-driver-key">
-        <button type="button" class="btn ghost" id="trend-add-driver">Add Driver</button>
-      </div>
-    </div>
-    <div class="trend-driver-toggles" id="trend-driver-toggles" aria-label="Toggle drivers"></div>
-  </div>
+  </a>
 </div>
-{% endblock %}
 
-{% block scripts %}
-  {{ trend|json_script:"trend-chart-data" }}
-  {{ driver_options|json_script:"chart-driver-options" }}
-  <script>
-    (function () {
-      var DEFAULT_WINDOW = { race: 20, month: 24 };
-      var WINDOW_RANGE = { race: [1, 200], month: [12, 60] };
-      var WINDOW_LABEL = { race: 'Races per average', month: 'Months per average' };
-
-      function byId(id) { return document.getElementById(id); }
-      function parseData(id) { var el = byId(id); return el ? JSON.parse(el.textContent) : null; }
-      function currentWindowMode() { var el = byId('window_mode'); return el && el.value === 'month' ? 'month' : 'race'; }
-
-      function applyWindowBounds(mode, reset) {
-        var input = byId('moving-window');
-        var label = byId('moving-window-label');
-        var range = WINDOW_RANGE[mode] || WINDOW_RANGE.race;
-        if (label) { label.textContent = WINDOW_LABEL[mode] || WINDOW_LABEL.race; }
-        if (!input) { return; }
-        input.min = String(range[0]);
-        input.max = String(range[1]);
-        if (reset) {
-          input.value = String(DEFAULT_WINDOW[mode] || DEFAULT_WINDOW.race);
-          return;
-        }
-        var value = parseInt(input.value, 10) || DEFAULT_WINDOW[mode] || DEFAULT_WINDOW.race;
-        if (value < range[0]) { value = range[0]; }
-        if (value > range[1]) { value = range[1]; }
-        input.value = String(value);
-      }
-
-      var driverOptions = parseData('chart-driver-options') || [];
-      var addedKeys = [];
-      var removedKeys = [];
-      var activeRange = null;
-      var baseYears = { from: '', to: '' };
-
-      function splitKeys(value) {
-        return String(value || '').split(',').map(function (key) {
-          return key.trim();
-        }).filter(Boolean);
-      }
-
-      function syncDriversInput() {
-        var input = byId('chart-drivers');
-        if (input) { input.value = addedKeys.join(','); }
-      }
-
-      function updateSub(data) {
-        var sub = byId('trend-sub');
-        if (!sub) { return; }
-        var count = (data.drivers || []).length;
-        if (!count) {
-          sub.textContent = 'No drivers selected. Use Add Driver to put a line back on the chart.';
-          return;
-        }
-        var prefix = addedKeys.length ? 'Showing' : 'Top';
-        var noun = count === 1 ? 'driver' : 'drivers';
-        var metric = String(data.metric || 'wins').toLowerCase();
-        sub.textContent = prefix + ' ' + count + ' ' + noun + ' by ' + metric +
-          '. Click a driver below to hide or show their line.';
-      }
-
-      function updatePill() {
-        var pill = byId('trend-pill');
-        if (!pill) { return; }
-        var from = activeRange ? activeRange.from : baseYears.from;
-        var to = activeRange ? activeRange.to : baseYears.to;
-        if (from !== '' && to !== '') {
-          pill.textContent = from + ' – ' + to;
-        }
-      }
-
-      function drawTrend() {
-        var data = parseData('trend-chart-data');
-        var input = byId('moving-window');
-        if (!data || !window.F1Charts || !window.F1Charts.trendLine) { return; }
-        var visible = (data.drivers || []).filter(function (driver) {
-          return removedKeys.indexOf(driver.key) === -1;
-        });
-        var filtered = {
-          labels: data.labels,
-          calendar: data.calendar || [],
-          drivers: visible,
-          mode: data.mode,
-          metric: data.metric,
-          unit: data.unit,
-          window_mode: data.window_mode,
-          point_max: data.point_max
-        };
-        window.F1Charts.trendLine(
-          'trendChart',
-          filtered,
-          input ? input.value : DEFAULT_WINDOW[currentWindowMode()],
-          'trend-driver-toggles',
-          currentWindowMode(),
-          activeRange
-        );
-        updateSub(filtered);
-      }
-
-      function resolveDriverKey() {
-        var keyInput = byId('chart-driver-key');
-        var picker = byId('chart-driver-input');
-        var key = keyInput ? String(keyInput.value || '').trim() : '';
-        if (!key && picker) {
-          var label = picker.value.trim().toLowerCase();
-          for (var index = 0; index < driverOptions.length; index += 1) {
-            if (String(driverOptions[index].label).toLowerCase() === label) {
-              key = String(driverOptions[index].value);
-              break;
-            }
-          }
-        }
-        return key;
-      }
-
-      function clearPicker() {
-        var picker = byId('chart-driver-input');
-        var keyInput = byId('chart-driver-key');
-        if (picker) { picker.value = ''; }
-        if (keyInput) { keyInput.value = ''; }
-      }
-
-      function removeUnselected() {
-        var data = parseData('trend-chart-data');
-        if (!data || !window.F1Charts || !window.F1Charts.trendIsHidden) { return; }
-        var changed = false;
-        (data.drivers || []).forEach(function (driver) {
-          if (!window.F1Charts.trendIsHidden(driver.key)) { return; }
-          if (removedKeys.indexOf(driver.key) === -1) { removedKeys.push(driver.key); }
-          var index = addedKeys.indexOf(driver.key);
-          if (index !== -1) { addedKeys.splice(index, 1); }
-          window.F1Charts.trendClear(driver.key);
-          changed = true;
-        });
-        if (!changed) { return; }
-        syncDriversInput();
-        drawTrend();
-      }
-
-      function addDriver() {
-        var key = resolveDriverKey();
-        if (!key) { return; }
-        window.F1Charts.trendShow(key);
-        var removedIndex = removedKeys.indexOf(key);
-        if (removedIndex !== -1) { removedKeys.splice(removedIndex, 1); }
-        if (addedKeys.indexOf(key) === -1) { addedKeys.push(key); }
-        syncDriversInput();
-
-        var data = parseData('trend-chart-data');
-        var alreadyVisible = data && (data.drivers || []).some(function (driver) {
-          return driver.key === key;
-        });
-        clearPicker();
-        if (alreadyVisible) {
-          drawTrend();
-          return;
-        }
-        refreshCharts().catch(console.error);
-      }
-
-      function aggregateTime() {
-        var data = parseData('trend-chart-data');
-        var input = byId('moving-window');
-        if (!data || !window.F1Charts || !window.F1Charts.trendSpan) { return; }
-        var visible = (data.drivers || []).filter(function (driver) {
-          return removedKeys.indexOf(driver.key) === -1;
-        });
-        var span = window.F1Charts.trendSpan(
-          visible,
-          data.mode || 'win',
-          input ? input.value : DEFAULT_WINDOW[currentWindowMode()],
-          data.labels || [],
-          currentWindowMode()
-        );
-        if (!span) { return; }
-        activeRange = { from: span[0], to: span[1] };
-        var fromInput = byId('year_from');
-        var toInput = byId('year_to');
-        if (fromInput) { fromInput.value = String(span[0]); }
-        if (toInput) { toInput.value = String(span[1]); }
-        updatePill();
-        drawTrend();
-      }
-
-      // On the static export, static-app.js rebuilds the chart from its own
-      // data, so only the Django build binds these server-rendered controls.
-      if (window.F1_PAGE) { return; }
-
-      addedKeys = splitKeys(byId('chart-drivers') ? byId('chart-drivers').value : '');
-      var initialFrom = byId('year_from');
-      var initialTo = byId('year_to');
-      baseYears.from = initialFrom ? initialFrom.value : '';
-      baseYears.to = initialTo ? initialTo.value : '';
-
-      applyWindowBounds(currentWindowMode(), false);
-      drawTrend();
-
-      var windowInput = byId('moving-window');
-      if (windowInput) {
-        windowInput.addEventListener('input', drawTrend);
-        windowInput.addEventListener('change', function () {
-          applyWindowBounds(currentWindowMode(), false);
-          drawTrend();
-        });
-      }
-
-      var windowMode = byId('window_mode');
-      if (windowMode) {
-        windowMode.addEventListener('change', function () {
-          applyWindowBounds(currentWindowMode(), true);
-          drawTrend();
-        });
-      }
-
-      var aggregateButton = byId('charts-aggregate');
-      if (aggregateButton) { aggregateButton.addEventListener('click', aggregateTime); }
-
-      var removeButton = byId('trend-remove-unselected');
-      if (removeButton) { removeButton.addEventListener('click', removeUnselected); }
-
-      var addButton = byId('trend-add-driver');
-      if (addButton) { addButton.addEventListener('click', addDriver); }
-
-      var form = byId('charts-form');
-      function formParams() {
-        var params = new URLSearchParams();
-        if (!form) { return params; }
-        new FormData(form).forEach(function (value, key) {
-          if (key === 'year_from' || key === 'year_to') { return; }
-          if (value !== '') { params.set(key, value); }
-        });
-        // Keep the fetched range separate from the Aggregate time zoom so
-        // rolling averages continue to use the full visible history.
-        if (baseYears.from !== '') { params.set('year_from', baseYears.from); }
-        if (baseYears.to !== '') { params.set('year_to', baseYears.to); }
-        return params;
-      }
-      function swapHTML(doc, id) {
-        var next = doc.getElementById(id);
-        var current = byId(id);
-        if (next && current) { current.innerHTML = next.innerHTML; }
-      }
-      function swapText(doc, id) {
-        var next = doc.getElementById(id);
-        var current = byId(id);
-        if (next && current) { current.textContent = next.textContent; }
-      }
-      async function refreshCharts() {
-        if (!form) { return; }
-        activeRange = null;
-        var url = form.getAttribute('action') || window.location.pathname;
-        var res = await fetch(url + '?' + formParams().toString(), { headers: { 'X-Requested-With': 'fetch' } });
-        var html = await res.text();
-        var doc = new DOMParser().parseFromString(html, 'text/html');
-        swapHTML(doc, 'trend-title');
-        swapHTML(doc, 'trend-sub');
-        swapHTML(doc, 'trend-pill');
-        swapText(doc, 'trend-chart-data');
-        ['year_from', 'year_to', 'moving-window'].forEach(function (id) {
-          var next = doc.getElementById(id);
-          var current = byId(id);
-          if (next && current) { current.value = next.value; }
-        });
-        var nextDrivers = doc.getElementById('chart-drivers');
-        if (nextDrivers) {
-          addedKeys = splitKeys(nextDrivers.value);
-          syncDriversInput();
-        }
-        var nextFrom = byId('year_from');
-        var nextTo = byId('year_to');
-        baseYears.from = nextFrom ? nextFrom.value : baseYears.from;
-        baseYears.to = nextTo ? nextTo.value : baseYears.to;
-        applyWindowBounds(currentWindowMode(), false);
-        updatePill();
-        drawTrend();
-      }
-
-      if (form) {
-        form.addEventListener('submit', function (event) {
-          event.preventDefault();
-          refreshCharts().catch(console.error);
-        });
-        var modeInput = byId('mode');
-        if (modeInput) {
-          modeInput.addEventListener('change', function () {
-            refreshCharts().catch(console.error);
-          });
-        }
-        [['year_from', 'from'], ['year_to', 'to']].forEach(function (pair) {
-          var el = byId(pair[0]);
-          if (!el) { return; }
-          el.addEventListener('change', function () {
-            baseYears[pair[1]] = el.value;
-            refreshCharts().catch(console.error);
-          });
-        });
-      }
-    })();
-  </script>
+<div class="card chart-hub-note">
+  <h2>How to read these charts</h2>
+  <p>Every view uses the same SQL race table. Rolling averages compare each driver with the whole field, the network counts real race starts for the same team, and the heatmap keeps the Results filters but treats grid position as an axis.</p>
+</div>
 {% endblock %}

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Teammate network preview">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#1a2030"/>
+      <stop offset="1" stop-color="#0a0c11"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#glow)"/>
+  <g stroke="#e10600" stroke-linecap="round">
+    <path d="M400 225L250 120" stroke-width="7" stroke-opacity="0.65"/>
+    <path d="M400 225L555 118" stroke-width="5" stroke-opacity="0.52"/>
+    <path d="M400 225L215 290" stroke-width="4" stroke-opacity="0.45"/>
+    <path d="M400 225L580 300" stroke-width="6" stroke-opacity="0.6"/>
+    <path d="M400 225L340 350" stroke-width="3" stroke-opacity="0.38"/>
+    <path d="M400 225L470 352" stroke-width="2" stroke-opacity="0.28"/>
+    <path d="M250 120L170 196" stroke-width="3" stroke-opacity="0.35"/>
+    <path d="M250 120L310 60" stroke-width="2" stroke-opacity="0.28"/>
+    <path d="M555 118L655 190" stroke-width="4" stroke-opacity="0.4"/>
+    <path d="M555 118L505 55" stroke-width="2" stroke-opacity="0.3"/>
+    <path d="M215 290L130 350" stroke-width="2" stroke-opacity="0.3"/>
+    <path d="M580 300L670 355" stroke-width="3" stroke-opacity="0.35"/>
+    <path d="M340 350L300 410" stroke-width="2" stroke-opacity="0.25"/>
+    <path d="M470 352L520 414" stroke-width="2" stroke-opacity="0.25"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#c7d0e0">
+    <g>
+      <circle cx="400" cy="225" r="16" fill="#e10600" stroke="#fff" stroke-width="2"/>
+      <text x="400" y="268" text-anchor="middle" fill="#fff" font-size="12">Hamilton</text>
+    </g>
+    <g>
+      <circle cx="250" cy="120" r="12" fill="#00d2be" stroke="#fff" stroke-width="1.6"/>
+      <text x="235" y="102" text-anchor="middle">Rosberg</text>
+    </g>
+    <g>
+      <circle cx="555" cy="118" r="12" fill="#ff8700" stroke="#fff" stroke-width="1.6"/>
+      <text x="575" y="102" text-anchor="middle">Bottas</text>
+    </g>
+    <g>
+      <circle cx="215" cy="290" r="11" fill="#1e41ff" stroke="#fff" stroke-width="1.5"/>
+      <text x="195" y="318" text-anchor="middle">Button</text>
+    </g>
+    <g>
+      <circle cx="580" cy="300" r="13" fill="#00a1e8" stroke="#fff" stroke-width="1.6"/>
+      <text x="602" y="326" text-anchor="middle">Alonso</text>
+    </g>
+    <g>
+      <circle cx="340" cy="350" r="9" fill="#ffd166" stroke="#fff" stroke-width="1.2"/>
+      <text x="320" y="378" text-anchor="middle">Kovalainen</text>
+    </g>
+    <g>
+      <circle cx="470" cy="352" r="9" fill="#9b59b6" stroke="#fff" stroke-width="1.2"/>
+      <text x="492" y="380" text-anchor="middle">Russell</text>
+    </g>
+    <g>
+      <circle cx="170" cy="196" r="8" fill="#8e9aaf"/>
+      <circle cx="310" cy="60" r="8" fill="#8e9aaf"/>
+      <circle cx="655" cy="190" r="8" fill="#8e9aaf"/>
+      <circle cx="505" cy="55" r="8" fill="#8e9aaf"/>
+      <circle cx="130" cy="350" r="8" fill="#8e9aaf"/>
+      <circle cx="670" cy="355" r="8" fill="#8e9aaf"/>
+      <circle cx="300" cy="410" r="8" fill="#8e9aaf"/>
+      <circle cx="520" cy="414" r="8" fill="#8e9aaf"/>
+    </g>
+  </g>
+  <text x="36" y="42" fill="#646d82" font-size="11" letter-spacing="2">TEAMMATE NETWORK</text>
+</svg>

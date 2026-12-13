@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% block title %}Teammate network · F1 Race Results{% endblock %}
+
+{% block content %}
+<a class="back-link" href="{% url 'charts' %}">← All charts</a>
+
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Careers connected</p>
+    <h1><span class="accent">Teammate</span> network</h1>
+    <p class="lede">The {{ network.hub_limit }} drivers with the most active seasons are shown first. Double-click any driver to add their immediate teammates.</p>
+  </div>
+</section>
+
+<div class="card" id="network-card">
+  <div class="card-head">
+    <div>
+      <h2>Drivers and their teammates</h2>
+      <p id="network-sub">Double-click a node to expand it. Thicker links mean more season-equivalent races together.</p>
+    </div>
+    <span class="pill" id="network-count">{{ network.hub_limit }} drivers</span>
+  </div>
+
+  <div class="network-toolbar">
+    <button type="button" class="btn ghost" id="network-expand-all">Expand top {{ network.hub_limit }}</button>
+    <button type="button" class="btn ghost" id="network-reset">Reset</button>
+    <span class="network-hint">Link width = races started together ÷ races in that season, added over every shared season.</span>
+  </div>
+
+  <div class="network-canvas-wrap">
+    <svg id="network-graph" viewBox="0 0 1200 720" role="img" aria-label="Teammate network graph"></svg>
+    <div class="network-tooltip" id="network-tooltip" hidden></div>
+  </div>
+
+  <div class="network-legend">
+    <span><i class="network-dot hub"></i> Top {{ network.hub_limit }} by active seasons</span>
+    <span><i class="network-dot teammate"></i> Teammate</span>
+    <span><i class="network-line"></i> Season-equal races together</span>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ network|json_script:"network-data" }}
+{% endblock %}

@@ -1348,3 +1348,378 @@
   else { bind(); }
   window.F1AjaxBind = bind;
 })();
+
+/* Teammate network: a small force layout over the pre-computed graph. */
+(function () {
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var WIDTH = 1200;
+  var HEIGHT = 720;
+  var PADDING = 60;
+
+  function initNetwork() {
+    var svg = document.getElementById('network-graph');
+    var dataElement = document.getElementById('network-data');
+    if (!svg || !dataElement) {
+      return;
+    }
+
+    var data;
+    try {
+      data = JSON.parse(dataElement.textContent);
+    } catch (error) {
+      return;
+    }
+    if (!data || !data.nodes || !data.nodes.length) {
+      return;
+    }
+
+    var nodeById = {};
+    data.nodes.forEach(function (node) {
+      nodeById[node.key] = node;
+    });
+
+    var adjacency = {};
+    var maxWeight = 0;
+    (data.edges || []).forEach(function (edge) {
+      if (!adjacency[edge.a]) { adjacency[edge.a] = []; }
+      if (!adjacency[edge.b]) { adjacency[edge.b] = []; }
+      adjacency[edge.a].push({ key: edge.b, edge: edge });
+      adjacency[edge.b].push({ key: edge.a, edge: edge });
+      if (edge.weight > maxWeight) { maxWeight = edge.weight; }
+    });
+
+    var hubKeys = (data.hubs || data.initial || []).filter(function (key) {
+      return Boolean(nodeById[key]);
+    });
+    var hubSet = {};
+    hubKeys.forEach(function (key) { hubSet[key] = true; });
+
+    var visible = {};
+    hubKeys.forEach(function (key) { visible[key] = true; });
+
+    var positions = {};
+    var tooltip = document.getElementById('network-tooltip');
+    var edgeGroup = null;
+    var nodeGroup = null;
+
+    function create(tag, attributes) {
+      var element = document.createElementNS(SVG_NS, tag);
+      Object.keys(attributes || {}).forEach(function (name) {
+        element.setAttribute(name, attributes[name]);
+      });
+      return element;
+    }
+
+    function visibleKeys() {
+      return Object.keys(visible);
+    }
+
+    function initialPosition(index, count) {
+      var angle = (index / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
+      var radius = count <= 24 ? 210 : 260 + (index % 4) * 34;
+      return {
+        x: WIDTH / 2 + Math.cos(angle) * radius,
+        y: HEIGHT / 2 + Math.sin(angle) * radius
+      };
+    }
+
+    function layout() {
+      var keys = visibleKeys();
+      var count = keys.length;
+      keys.forEach(function (key, index) {
+        if (!positions[key]) {
+          positions[key] = initialPosition(index, count);
+        }
+      });
+
+      var iterations = count <= 40 ? 240 : (count <= 130 ? 180 : (count <= 320 ? 120 : 80));
+      var spring = count <= 40 ? 150 : (count <= 130 ? 95 : 60);
+      var repulsion = count <= 130 ? 90000 : 130000;
+      var alpha = 1;
+      var decay = Math.pow(0.02, 1 / iterations);
+
+      for (var step = 0; step < iterations; step += 1) {
+        var dx = {};
+        var dy = {};
+        keys.forEach(function (key) {
+          dx[key] = 0;
+          dy[key] = 0;
+        });
+
+        var stride = count > 340 ? 2 : 1;
+        for (var i = 0; i < count; i += 1) {
+          var first = keys[i];
+          var firstPosition = positions[first];
+          for (var j = i + 1; j < count; j += stride) {
+            var second = keys[j];
+            var secondPosition = positions[second];
+            var deltaX = firstPosition.x - secondPosition.x;
+            var deltaY = firstPosition.y - secondPosition.y;
+            var distanceSquared = deltaX * deltaX + deltaY * deltaY;
+            if (distanceSquared < 1) {
+              deltaX = (i - j) * 0.01 + 0.1;
+              deltaY = (j - i) * 0.01 + 0.1;
+              distanceSquared = deltaX * deltaX + deltaY * deltaY;
+            }
+            var distance = Math.sqrt(distanceSquared);
+            var force = repulsion / distanceSquared;
+            var forceX = (deltaX / distance) * force;
+            var forceY = (deltaY / distance) * force;
+            dx[first] += forceX;
+            dy[first] += forceY;
+            dx[second] -= forceX;
+            dy[second] -= forceY;
+          }
+        }
+
+        (data.edges || []).forEach(function (edge) {
+          if (!visible[edge.a] || !visible[edge.b]) {
+            return;
+          }
+          var left = positions[edge.a];
+          var right = positions[edge.b];
+          var deltaX = right.x - left.x;
+          var deltaY = right.y - left.y;
+          var distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY) || 1;
+          var force = (distance - spring) * 0.012;
+          var forceX = (deltaX / distance) * force;
+          var forceY = (deltaY / distance) * force;
+          dx[edge.a] += forceX;
+          dy[edge.a] += forceY;
+          dx[edge.b] -= forceX;
+          dy[edge.b] -= forceY;
+        });
+
+        keys.forEach(function (key) {
+          var position = positions[key];
+          dx[key] += (WIDTH / 2 - position.x) * 0.002;
+          dy[key] += (HEIGHT / 2 - position.y) * 0.002;
+          var moveX = dx[key] * alpha;
+          var moveY = dy[key] * alpha;
+          var move = Math.sqrt(moveX * moveX + moveY * moveY);
+          if (move > 28) {
+            moveX = (moveX / move) * 28;
+            moveY = (moveY / move) * 28;
+          }
+          position.x += moveX;
+          position.y += moveY;
+        });
+
+        alpha *= decay;
+      }
+
+      var minX = Infinity;
+      var minY = Infinity;
+      var maxX = -Infinity;
+      var maxY = -Infinity;
+      keys.forEach(function (key) {
+        var position = positions[key];
+        minX = Math.min(minX, position.x);
+        minY = Math.min(minY, position.y);
+        maxX = Math.max(maxX, position.x);
+        maxY = Math.max(maxY, position.y);
+      });
+      var spanX = Math.max(1, maxX - minX);
+      var spanY = Math.max(1, maxY - minY);
+      var scale = Math.min(
+        (WIDTH - PADDING * 2) / spanX,
+        (HEIGHT - PADDING * 2) / spanY
+      );
+      keys.forEach(function (key) {
+        var position = positions[key];
+        position.x = PADDING + (position.x - minX) * scale +
+          (WIDTH - PADDING * 2 - spanX * scale) / 2;
+        position.y = PADDING + (position.y - minY) * scale +
+          (HEIGHT - PADDING * 2 - spanY * scale) / 2;
+      });
+    }
+
+    function nodeRadius(node) {
+      if (hubSet[node.key]) {
+        return 9;
+      }
+      var seasons = Number(node.seasons) || 0;
+      return Math.max(5, Math.min(8, 4.5 + seasons * 0.16));
+    }
+
+    function showTooltip(event, node) {
+      if (!tooltip) {
+        return;
+      }
+      var parts = [node.name];
+      if (node.seasons) { parts.push(node.seasons + ' seasons'); }
+      if (node.starts) { parts.push(node.starts + ' starts'); }
+      if (node.first_year && node.last_year) {
+        parts.push(node.first_year + '–' + node.last_year);
+      }
+      tooltip.textContent = parts.join(' · ');
+      var wrapper = svg.parentNode;
+      var rect = wrapper.getBoundingClientRect();
+      tooltip.hidden = false;
+      tooltip.style.left = (event.clientX - rect.left + 14) + 'px';
+      tooltip.style.top = (event.clientY - rect.top + 14) + 'px';
+    }
+
+    function hideTooltip() {
+      if (tooltip) {
+        tooltip.hidden = true;
+      }
+    }
+
+    function render() {
+      while (svg.firstChild) {
+        svg.removeChild(svg.firstChild);
+      }
+      edgeGroup = create('g', { class: 'network-edges' });
+      nodeGroup = create('g', { class: 'network-nodes' });
+      svg.appendChild(edgeGroup);
+      svg.appendChild(nodeGroup);
+
+      var keys = visibleKeys();
+      var showAllLabels = keys.length <= 60;
+
+      (data.edges || []).forEach(function (edge) {
+        if (!visible[edge.a] || !visible[edge.b]) {
+          return;
+        }
+        var left = positions[edge.a];
+        var right = positions[edge.b];
+        if (!left || !right) {
+          return;
+        }
+        var ratio = maxWeight ? edge.weight / maxWeight : 0;
+        var line = create('line', {
+          x1: left.x.toFixed(2),
+          y1: left.y.toFixed(2),
+          x2: right.x.toFixed(2),
+          y2: right.y.toFixed(2),
+          stroke: '#e10600',
+          'stroke-width': (0.7 + 5.2 * Math.pow(ratio, 0.65)).toFixed(2),
+          'stroke-opacity': (0.16 + 0.52 * ratio).toFixed(2)
+        });
+        var label = create('title');
+        label.textContent = (
+          nodeById[edge.a].name + ' & ' + nodeById[edge.b].name +
+          ' · ' + edge.weight.toFixed(2) + ' season-equivalent races' +
+          (edge.seasons && edge.seasons.length ? ' across ' + edge.seasons.join(', ') : '')
+        );
+        line.appendChild(label);
+        edgeGroup.appendChild(line);
+      });
+
+      keys.forEach(function (key) {
+        var node = nodeById[key] || { key: key, name: key, color: '#8ec5ff' };
+        var position = positions[key];
+        var radius = nodeRadius(node);
+        var isHub = Boolean(hubSet[key]);
+        var group = create('g', {
+          class: 'network-node' + (isHub ? ' is-hub' : ''),
+          'data-key': key,
+          transform: 'translate(' + position.x.toFixed(2) + ',' + position.y.toFixed(2) + ')'
+        });
+
+        group.appendChild(create('circle', {
+          r: radius,
+          fill: node.color || '#8ec5ff',
+          'fill-opacity': isHub ? '0.95' : '0.78',
+          stroke: isHub ? '#ffffff' : 'rgba(255,255,255,0.55)',
+          'stroke-width': isHub ? '1.6' : '0.8'
+        }));
+
+        var text = create('text', {
+          class: 'network-label' + (isHub || showAllLabels ? ' visible' : ''),
+          x: radius + 5,
+          y: 3
+        });
+        text.textContent = node.name;
+        group.appendChild(text);
+
+        group.addEventListener('mouseenter', function (event) {
+          showTooltip(event, node);
+        });
+        group.addEventListener('mousemove', function (event) {
+          showTooltip(event, node);
+        });
+        group.addEventListener('mouseleave', hideTooltip);
+        group.addEventListener('dblclick', function (event) {
+          event.preventDefault();
+          expand(key);
+        });
+
+        nodeGroup.appendChild(group);
+      });
+
+      var count = document.getElementById('network-count');
+      if (count) {
+        count.textContent = keys.length + (keys.length === 1 ? ' driver' : ' drivers');
+      }
+      var sub = document.getElementById('network-sub');
+      if (sub) {
+        sub.textContent = 'Showing ' + keys.length + ' of ' + data.nodes.length +
+          ' reachable drivers. Double-click a driver to add their immediate teammates.';
+      }
+    }
+
+    function expand(key) {
+      var neighbours = adjacency[key] || [];
+      var added = false;
+      var parent = positions[key] || initialPosition(0, 1);
+      neighbours.forEach(function (item, index) {
+        if (visible[item.key]) {
+          return;
+        }
+        visible[item.key] = true;
+        var angle = (index / Math.max(1, neighbours.length)) * Math.PI * 2;
+        positions[item.key] = {
+          x: parent.x + Math.cos(angle) * 48,
+          y: parent.y + Math.sin(angle) * 48
+        };
+        added = true;
+      });
+      if (!added) {
+        return;
+      }
+      layout();
+      render();
+    }
+
+    function expandAll() {
+      hubKeys.forEach(function (key) {
+        (adjacency[key] || []).forEach(function (item) {
+          if (!visible[item.key]) {
+            visible[item.key] = true;
+            positions[item.key] = null;
+          }
+        });
+      });
+      layout();
+      render();
+    }
+
+    function reset() {
+      visible = {};
+      hubKeys.forEach(function (key) { visible[key] = true; });
+      positions = {};
+      layout();
+      render();
+    }
+
+    var resetButton = document.getElementById('network-reset');
+    if (resetButton) {
+      resetButton.addEventListener('click', reset);
+    }
+    var expandButton = document.getElementById('network-expand-all');
+    if (expandButton) {
+      expandButton.addEventListener('click', expandAll);
+    }
+
+    layout();
+    render();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initNetwork);
+  } else {
+    initNetwork();
+  }
+})();
