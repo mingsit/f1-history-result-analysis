@@ -289,6 +289,7 @@ p { margin: 0; }
 
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 130px; }
 .field.narrow { min-width: 95px; max-width: 110px; }
+.field.window-field { min-width: 148px; max-width: 168px; }
 .field.grow { flex: 1 1 220px; }
 
 .field label {
@@ -537,6 +538,33 @@ input[data-driver-picker]::-webkit-calendar-picker-indicator {
 
 .trend-controls .trend-driver-toggles { margin-top: 0; flex: 1; min-width: 0; }
 
+.trend-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  width: 178px;
+}
+
+.trend-toolbar .trend-toggle-all { width: 100%; }
+
+/* Keep the Aggregate time button on the same row as Reset at ~985px. */
+#charts-form .field.window-field { min-width: 132px; max-width: 150px; }
+#charts-form #mode { max-width: 156px; }
+#charts-aggregate { padding: 10px 14px; font-size: 12.5px; }
+
+.trend-add-driver {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trend-add-driver .combo-wrap { width: 100%; }
+.trend-add-driver .btn {
+  width: 100%;
+  padding: 8px 12px;
+}
+
 .trend-toggle-all {
   flex: none;
   padding: 5px 11px;
@@ -588,12 +616,60 @@ input[data-driver-picker]::-webkit-calendar-picker-indicator {
 }
 
 .trend-chip.dotted { border-style: dashed; }
+.trend-chip:not(.off) { border-color: var(--chip-color, var(--border)); }
 .trend-chip:hover { border-color: var(--chip-color, var(--accent)); }
 .trend-chip.off { opacity: 0.42; }
 .trend-chip.off .dot {
   background: transparent;
   border: 1.5px solid var(--chip-color, #8ec5ff);
 }
+
+/* Rolling-average HTML tooltip: name in line colour with solid/dotted cue. */
+.chart-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  /* Grow to fit the text, but allow a much wider box when a row has to wrap
+     so wrapped sentences are not squeezed into a narrow column. */
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(13, 16, 23, 0.96);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.chart-tooltip.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.chart-tooltip-title {
+  margin-bottom: 5px;
+  color: #eef1f8;
+  font-weight: 700;
+}
+
+.chart-tooltip-row { margin-top: 2px; }
+
+.chart-tooltip-name {
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.chart-tooltip-name.dotted { text-decoration-style: dashed; }
+.chart-tooltip-value { color: #c9d1e0; }
 
 .inline-controls {
   display: flex;

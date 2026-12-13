@@ -15,35 +15,23 @@
   </div>
 </section>
 
-<div class="card">
-  <div class="card-head">
-    <div>
-      <h2>Season range</h2>
-      <p>Choose season range for below charts and leaderboard</p>
-    </div>
-    <span class="pill" id="dashboard-range-pill">{{ year_from }} – {{ year_to }}</span>
-  </div>
-  <div class="controls">
-    <div class="field narrow">
-      <label for="year_from">From</label>
-      <input type="number" form="dashboard-form" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
-    </div>
-    <div class="field narrow">
-      <label for="year_to">To</label>
-      <input type="number" form="dashboard-form" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
-    </div>
-  </div>
-</div>
-
 <div class="card" id="dashboard-chart-card">
   <div class="card-head">
     <div>
       <h2 id="dashboard-chart-title">{{ metric_label }}</h2>
       <p id="dashboard-chart-sub">Top {{ chart.values|length }} drivers by {{ metric_label|lower }}, {{ year_from }} – {{ year_to }}.</p>
     </div>
-    <span class="pill" id="dashboard-chart-pill">{{ year_from }} – {{ year_to }}</span>
+    <a class="btn ghost" href="{% url 'charts' %}">View more charts →</a>
   </div>
   <form method="get" class="controls" id="dashboard-form" data-ajax-scope="chart">
+    <div class="field narrow">
+      <label for="year_from">From</label>
+      <input type="number" name="year_from" id="year_from" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_from }}">
+    </div>
+    <div class="field narrow">
+      <label for="year_to">To</label>
+      <input type="number" name="year_to" id="year_to" min="{{ min_year }}" max="{{ max_year }}" value="{{ year_to }}">
+    </div>
     <div class="field">
       <label for="mode">Statistic</label>
       <select name="mode" id="mode">
@@ -78,31 +66,6 @@
     <div class="chart-box" id="dashboard-chart-box" style="height: 320px; display: none;"></div>
     <div class="no-data" id="dashboard-chart-empty">No race results have been imported yet.</div>
   {% endif %}
-
-  <details class="more-charts" id="more-charts">
-    <summary>More Charts</summary>
-    <div class="more-charts-body">
-      <div class="more-charts-head">
-        <div>
-          <div class="trend-title-row">
-            <h3 id="trend-title">{{ trend.metric }} rolling average by season</h3>
-            <div class="field narrow">
-              <label for="moving-window">Races per average</label>
-              <input type="number" id="moving-window" min="1" max="200" step="1" value="{{ trend.window|default:20 }}" inputmode="numeric">
-            </div>
-          </div>
-          <p id="trend-sub">Click a driver below to hide or show their line.</p>
-        </div>
-      </div>
-      <div class="chart-box" style="height: 320px;">
-        <canvas id="trendChart" aria-label="{{ trend.metric }} rolling average by season" role="img"></canvas>
-      </div>
-      <div class="trend-controls">
-        <button type="button" class="trend-toggle-all" id="trend-toggle-all" aria-pressed="false">Hide all</button>
-        <div class="trend-driver-toggles" id="trend-driver-toggles" aria-label="Toggle drivers"></div>
-      </div>
-    </div>
-  </details>
   </div>
 </div>
 
@@ -159,26 +122,13 @@
 
 {% block scripts %}
   {{ chart|json_script:"stat-chart-data" }}
-  {{ trend|json_script:"trend-chart-data" }}
   <script>
     (function () {
       function parseData(id) { var el = document.getElementById(id); return el ? JSON.parse(el.textContent) : null; }
       function drawChart() { var data = parseData('stat-chart-data'); if (data && data.labels.length && window.F1Charts) { F1Charts.statBar('statChart', data); } }
-      function drawTrend() {
-        var trendData = parseData('trend-chart-data'); var movingWindow = document.getElementById('moving-window');
-        if (!trendData || !window.F1Charts || !window.F1Charts.trendLine) { return; }
-        window.F1Charts.trendLine('trendChart', trendData, movingWindow ? movingWindow.value : 20, 'trend-driver-toggles');
-      }
-      function bindTrendWindow() {
-        if (window.F1_PAGE) { return; }
-        var movingWindow = document.getElementById('moving-window'); if (!movingWindow || movingWindow.dataset.bound === '1') { return; }
-        movingWindow.dataset.bound = '1'; movingWindow.addEventListener('input', drawTrend);
-        movingWindow.addEventListener('change', function () { var value = parseInt(movingWindow.value, 10); if (!value || value < 1) { value = 1; } if (value > 200) { value = 200; } movingWindow.value = String(value); drawTrend(); });
-      }
-      window.F1DashboardTrend = { draw: drawTrend };
       // On the static export, static-app.js renders the chart from its own data,
       // so skip this first server-rendered draw to avoid binding stale data.
-      if (!window.F1_PAGE) { drawChart(); drawTrend(); bindTrendWindow(); }
+      if (!window.F1_PAGE) { drawChart(); }
       var average = document.getElementById('average'); var weighting = document.getElementById('weighting'); var field = document.getElementById('threshold-field'); var label = document.getElementById('threshold-label'); var input = document.getElementById('threshold');
       function syncThreshold() { var averaging = average && average.checked; var seasons = weighting && weighting.value === 'year'; if (label) { label.textContent = 'Min. ' + (seasons ? 'seasons' : 'races'); } if (field) { field.hidden = !averaging; } if (input) { input.disabled = !averaging; } }
       if (average) { average.addEventListener('change', syncThreshold); }
@@ -189,19 +139,15 @@
       function swapById(doc, id) { var next = doc.getElementById(id); var current = document.getElementById(id); if (next && current) { current.innerHTML = next.innerHTML; } }
       async function refreshDashboard(idsToSwap) {
         if (!form) { return; }
-        var keepWindow = document.getElementById('moving-window'); var keepValue = keepWindow ? keepWindow.value : null;
-        var keepDetails = document.getElementById('more-charts'); var detailsOpen = keepDetails ? keepDetails.open : false;
         var url = form.getAttribute('action') || window.location.pathname; var params = formParams();
         var res = await fetch(url + '?' + params.toString(), { headers: { 'X-Requested-With': 'fetch' } });
         var html = await res.text(); var doc = new DOMParser().parseFromString(html, 'text/html');
         idsToSwap.forEach(function (id) { swapById(doc, id); });
         var nextHeader = doc.getElementById('dashboard-stat-header'); var header = document.getElementById('dashboard-stat-header');
         if (nextHeader && header) { header.title = nextHeader.title; }
-        var newWindow = document.getElementById('moving-window'); if (newWindow && keepValue) { newWindow.value = keepValue; }
-        var newDetails = document.getElementById('more-charts'); if (newDetails) { newDetails.open = detailsOpen; }
-        bindTrendWindow(); drawChart(); drawTrend();
+        drawChart();
       }
-      var allIds = ['dashboard-chart-title','dashboard-chart-sub','dashboard-chart-pill','dashboard-chart-area','stat-chart-data','trend-chart-data','dashboard-stat-header','dashboard-range-pill','dashboard-table-sub','dashboard-body'];
+      var allIds = ['dashboard-chart-title','dashboard-chart-sub','dashboard-chart-area','stat-chart-data','dashboard-stat-header','dashboard-table-sub','dashboard-body'];
       function refreshAll() { return refreshDashboard(allIds); }
       // On the static export, static-app.js filters the embedded data in the
       // browser; fetching the server-rendered page here would overwrite it.

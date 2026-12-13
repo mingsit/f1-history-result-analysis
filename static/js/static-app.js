@@ -1108,18 +1108,36 @@
 
     var races = Object.create(null);
     var seenYears = Object.create(null);
+    var calendarMap = Object.create(null);
+    var rangeDrivers = Object.create(null);
     rows.forEach(function (row) {
-      if (row.year < state.year_from || row.year > state.year_to) {
+      if (row.year > state.year_to) {
         return;
       }
-      seenYears[row.year] = true;
+      var inRange = row.year >= state.year_from;
+      // Calendar covers pre-range history too: month windows divide by all
+      // races held in the period, including races before a driver's debut.
+      var raceKey = row.year + '|' + row.round;
+      if (!(raceKey in calendarMap)) {
+        calendarMap[raceKey] = {
+          year: row.year,
+          round: row.round,
+          month: row.month
+        };
+      }
+      if (inRange) {
+        seenYears[row.year] = true;
+      }
       if (!row.driver_id || !allowed[row.driver_id]) {
         return;
       }
+      if (inRange) { rangeDrivers[row.driver_id] = true; }
+      // Keep pre-range races as rolling-window history, but only for drivers
+      // who actually appear inside the selected range.
       var key = row.year + '|' + row.round + '|' + row.driver_id;
       var entry = races[key];
       if (!entry) {
-        entry = { year: row.year, round: row.round, driver_id: row.driver_id, best: null };
+        entry = { year: row.year, round: row.round, month: row.month, driver_id: row.driver_id, best: null };
         races[key] = entry;
       }
       if (row.position !== null && row.position !== undefined) {
@@ -1145,7 +1163,9 @@
     });
 
     var drivers = chartItems.map(function (item) {
-      var list = entriesByDriver[item.key] || [];
+      // Only drivers with a race inside the selected range get a line. Their
+      // pre-range races stay in the list as rolling-window context.
+      var list = rangeDrivers[item.key] ? (entriesByDriver[item.key] || []) : [];
       list.sort(function (first, second) {
         return first.year - second.year || first.round - second.round;
       });
@@ -1154,6 +1174,8 @@
         name: item.name,
         color: item.color,
         years: list.map(function (entry) { return entry.year; }),
+        rounds: list.map(function (entry) { return entry.round; }),
+        months: list.map(function (entry) { return entry.month; }),
         win: list.map(function (entry) { return entry.best === 1 ? 1 : 0; }),
         podium: list.map(function (entry) {
           return entry.best !== null && entry.best <= 3 ? 1 : 0;
@@ -1164,7 +1186,16 @@
       };
     });
 
-    return { labels: years, drivers: drivers };
+    var calendar = [];
+    Object.keys(calendarMap).map(function (key) {
+      return calendarMap[key];
+    }).sort(function (first, second) {
+      return first.year - second.year || first.round - second.round;
+    }).forEach(function (race) {
+      calendar.push({ year: race.year, round: race.round, month: race.month });
+    });
+
+    return { labels: years, calendar: calendar, drivers: drivers };
   }
 
   function trendPayload(trend, state) {
@@ -1180,15 +1211,17 @@
     };
     return {
       labels: trend.labels,
+      calendar: trend.calendar || [],
       drivers: trend.drivers,
       mode: state.mode,
       metric: labels[state.mode],
       unit: units[state.mode],
+      window_mode: state.window_mode || 'race',
       point_max: Math.max.apply(null, POINT_SYSTEM)
     };
   }
 
-  function renderTrend(rows, state, chartItems) {
+  function renderTrend(rows, state, chartItems, labelRange) {
     if (!window.F1Charts || !window.F1Charts.trendLine) {
       return;
     }
@@ -1197,13 +1230,146 @@
     var title = byId('trend-title');
     var sub = byId('trend-sub');
     var input = byId('moving-window');
+    var windowMode = byId('window_mode');
+    var mode = windowMode && windowMode.value === 'month' ? 'month' : 'race';
+    var fallback = mode === 'month' ? 24 : 20;
     if (title) {
       title.textContent = payload.metric + ' rolling average by season';
     }
     if (sub) {
-      sub.textContent = 'Click a driver below to hide or show their line.';
+      var driverCount = chartItems.length;
+      if (!driverCount) {
+        sub.textContent = 'No drivers selected. Use Add Driver to put a line back on the chart.';
+      } else {
+        sub.textContent = ((state.drivers && state.drivers.length) ? 'Showing ' : 'Top ') +
+          driverCount + (driverCount === 1 ? ' driver by ' : ' drivers by ') +
+          (DASHBOARD_MODES[state.mode] || DASHBOARD_MODES.win).label.toLowerCase() +
+          '. Click a driver below to hide or show their line.';
+      }
     }
-    window.F1Charts.trendLine('trendChart', payload, input ? input.value : 20, 'trend-driver-toggles');
+    window.F1Charts.trendLine(
+      'trendChart',
+      payload,
+      input ? input.value : fallback,
+      'trend-driver-toggles',
+      mode,
+      labelRange
+    );
+  }
+
+  // Resolve a requested driver key that is outside the current top 20.
+  function chartDriverItem(key, meta) {
+    var name = (meta.driver_lookup && meta.driver_lookup[key]) || key;
+    var representative = (meta.representative_teams && meta.representative_teams[key]) || {};
+    return {
+      key: key,
+      name: name,
+      color: representative.color || '#8ec5ff'
+    };
+  }
+
+  // Rank every driver by their highest rolling average, using the chart's
+  // fixed 20-race denominator. A first-race win is 1/20, not 100%. Pre-range
+  // races feed the rolling window as context, but the peak is only taken from
+  // races inside the selected range.
+  function peakDriverOrder(rows, state) {
+    var mode = state.mode === 'podium' ? 'podium' : (state.mode === 'point' ? 'point' : 'win');
+    var windowSize = 20;
+    var bestByDriver = Object.create(null);
+    var rangeDrivers = Object.create(null);
+
+    rows.forEach(function (row) {
+      if (!row.driver_id || row.year > state.year_to) {
+        return;
+      }
+      if (row.year >= state.year_from) { rangeDrivers[row.driver_id] = true; }
+      var list = bestByDriver[row.driver_id];
+      if (!list) {
+        list = bestByDriver[row.driver_id] = Object.create(null);
+      }
+      var raceKey = row.year + '|' + row.round;
+      var position = row.position;
+      var entry = list[raceKey];
+      if (!entry) {
+        entry = list[raceKey] = { year: row.year, round: row.round, position: position };
+      } else if (position !== null && position !== undefined &&
+                 (entry.position === null || entry.position === undefined ||
+                  position < entry.position)) {
+        entry.position = position;
+      }
+    });
+
+    var ranking = [];
+    Object.keys(bestByDriver).forEach(function (key) {
+      if (!rangeDrivers[key]) { return; }
+      var list = Object.keys(bestByDriver[key]).map(function (raceKey) {
+        return bestByDriver[key][raceKey];
+      }).sort(function (first, second) {
+        return first.year - second.year || first.round - second.round;
+      });
+
+      var queue = [];
+      var total = 0;
+      var peak = 0;
+      list.forEach(function (entry) {
+        var value = 0;
+        if (entry.position !== null && entry.position !== undefined) {
+          if (mode === 'win') {
+            value = entry.position === 1 ? 1 : 0;
+          } else if (mode === 'podium') {
+            value = entry.position <= 3 ? 1 : 0;
+          } else if (entry.position <= 10) {
+            value = POINT_SYSTEM[entry.position - 1];
+          }
+        }
+        queue.push(value);
+        total += value;
+        if (queue.length > windowSize) {
+          total -= queue.shift();
+        }
+        if (entry.year < state.year_from) { return; }
+        var average = total / windowSize;
+        if (average > peak) { peak = average; }
+      });
+      if (peak > 0) {
+        ranking.push({ key: key, peak: peak });
+      }
+    });
+
+    ranking.sort(function (first, second) {
+      if (second.peak !== first.peak) { return second.peak - first.peak; }
+      return first.key < second.key ? -1 : (first.key > second.key ? 1 : 0);
+    });
+    return ranking.map(function (item) { return item.key; });
+  }
+
+  function chartItemsFor(items, state, meta, peakKeys) {
+    var removed = state.removed || [];
+    var byKey = Object.create(null);
+    items.forEach(function (item) { byKey[item.key] = item; });
+    var chartItems = [];
+    var seen = Object.create(null);
+    (peakKeys || []).forEach(function (key) {
+      if (chartItems.length >= 20 || seen[key] || !byKey[key]) { return; }
+      chartItems.push(byKey[key]);
+      seen[key] = true;
+    });
+    // Fallback for very small ranges with fewer than 20 scoring drivers.
+    items.forEach(function (item) {
+      if (chartItems.length >= 20 || seen[item.key]) { return; }
+      chartItems.push(item);
+      seen[item.key] = true;
+    });
+    (state.drivers || []).forEach(function (key) {
+      if (seen[key] || removed.indexOf(key) !== -1) {
+        return;
+      }
+      chartItems.push(byKey[key] || chartDriverItem(key, meta));
+      seen[key] = true;
+    });
+    return chartItems.filter(function (item) {
+      return removed.indexOf(item.key) === -1;
+    });
   }
 
   function ensureStatCanvas(box) {
@@ -1321,14 +1487,6 @@
       chartSub.textContent = 'Top ' + chartItems.length + ' drivers by ' +
         metric.label.toLowerCase() + ', ' + state.year_from + ' – ' + state.year_to + '.';
     }
-    var rangePill = byId('dashboard-range-pill');
-    if (rangePill) {
-      rangePill.textContent = state.year_from + ' – ' + state.year_to;
-    }
-    var chartPill = byId('dashboard-chart-pill');
-    if (chartPill) {
-      chartPill.textContent = state.year_from + ' – ' + state.year_to;
-    }
     var header = byId('dashboard-stat-header');
     if (header) {
       header.title = metric.label;
@@ -1351,11 +1509,6 @@
         chartEmptyMessage(true);
       }
     }
-
-    window.F1DashboardTrend = {
-      draw: function () { renderTrend(rows, state, chartItems); }
-    };
-    renderTrend(rows, state, chartItems);
 
     var body = byId('dashboard-body');
     if (body) {
@@ -1422,21 +1575,6 @@
         if (meta) { go(dashboardFromForm(form, meta)); }
       });
     });
-    var movingWindow = byId('moving-window');
-    if (movingWindow && !movingWindow.dataset.f1StaticBound) {
-      movingWindow.dataset.f1StaticBound = '1';
-      var drawTrendWindow = function () {
-        if (window.F1DashboardTrend) { window.F1DashboardTrend.draw(); }
-      };
-      movingWindow.addEventListener('input', drawTrendWindow);
-      movingWindow.addEventListener('change', function () {
-        var value = parseInt(movingWindow.value, 10);
-        if (!value || value < 1) { value = 1; }
-        if (value > 200) { value = 200; }
-        movingWindow.value = String(value);
-        drawTrendWindow();
-      });
-    }
     window.addEventListener('popstate', function () {
       if (meta) {
         state = readDashboardState(meta);
@@ -1454,6 +1592,344 @@
       .catch(showError);
   }
 
+  /* ---------------------------------------------------------------- charts */
+  var CHART_DEFAULT_WINDOW = { race: 20, month: 24 };
+  var CHART_WINDOW_RANGE = { race: [1, 200], month: [12, 60] };
+  var CHART_WINDOW_LABEL = { race: 'Races per average', month: 'Months per average' };
+  var CHART_METRICS = { win: 'Wins', podium: 'Podiums', point: 'Adjusted points' };
+
+  function applyChartsWindowBounds(mode, reset) {
+    var input = byId('moving-window');
+    var label = byId('moving-window-label');
+    var range = CHART_WINDOW_RANGE[mode] || CHART_WINDOW_RANGE.race;
+    if (label) {
+      label.textContent = CHART_WINDOW_LABEL[mode] || CHART_WINDOW_LABEL.race;
+    }
+    if (!input) {
+      return;
+    }
+    input.min = String(range[0]);
+    input.max = String(range[1]);
+    if (reset) {
+      input.value = String(CHART_DEFAULT_WINDOW[mode] || CHART_DEFAULT_WINDOW.race);
+      return;
+    }
+    var value = parseInt(input.value, 10);
+    if (!isFinite(value) || value < 1) {
+      value = CHART_DEFAULT_WINDOW[mode] || CHART_DEFAULT_WINDOW.race;
+    }
+    input.value = String(clamp(value, range[0], range[1]));
+  }
+
+  function parseKeys(value) {
+    var list = Array.isArray(value) ? value : String(value || '').split(',');
+    var keys = [];
+    list.forEach(function (key) {
+      key = String(key || '').trim();
+      if (key && keys.indexOf(key) === -1) {
+        keys.push(key);
+      }
+    });
+    return keys.slice(0, 50);
+  }
+
+  function cleanCharts(state, meta) {
+    var mode = DASHBOARD_MODES[state.mode] ? state.mode : 'win';
+    var minYear = meta.min_year;
+    var maxYear = meta.max_year;
+    var yearFrom = clamp(parseInt(state.year_from, 10) || minYear, minYear, maxYear);
+    var yearTo = clamp(parseInt(state.year_to, 10) || maxYear, minYear, maxYear);
+    if (yearFrom > yearTo) {
+      var swap = yearFrom;
+      yearFrom = yearTo;
+      yearTo = swap;
+    }
+    var windowMode = state.window_mode === 'month' ? 'month' : 'race';
+    var range = CHART_WINDOW_RANGE[windowMode];
+    var size = parseInt(state.window, 10);
+    if (!isFinite(size) || size < 1) {
+      size = CHART_DEFAULT_WINDOW[windowMode];
+    }
+    size = clamp(size, range[0], range[1]);
+    return {
+      mode: mode,
+      year_from: yearFrom,
+      year_to: yearTo,
+      window_mode: windowMode,
+      window: size,
+      drivers: parseKeys(state.drivers),
+      removed: parseKeys(state.removed)
+    };
+  }
+
+  function readChartsState(meta) {
+    var params = new URLSearchParams(window.location.search);
+    return cleanCharts({
+      mode: paramString(params, 'mode'),
+      year_from: paramString(params, 'year_from'),
+      year_to: paramString(params, 'year_to'),
+      window_mode: paramString(params, 'window_mode'),
+      window: paramString(params, 'window'),
+      drivers: paramString(params, 'drivers')
+    }, meta);
+  }
+
+  function chartsFromForm(form, meta, previous) {
+    var data = new FormData(form);
+    var formFrom = data.get('year_from') || '';
+    var formTo = data.get('year_to') || '';
+    var from = formFrom;
+    var to = formTo;
+    // While an Aggregate time zoom is active the inputs show the zoom span.
+    // For any input that was not edited, keep using the full base range so the
+    // rolling averages still have their pre-zoom history.
+    if (previous && previous.zoom) {
+      if (String(previous.zoom.from) === String(formFrom)) {
+        from = previous.year_from;
+      }
+      if (String(previous.zoom.to) === String(formTo)) {
+        to = previous.year_to;
+      }
+    }
+    return cleanCharts({
+      mode: data.get('mode') || '',
+      year_from: from,
+      year_to: to,
+      window_mode: data.get('window_mode') || '',
+      window: data.get('window') || '',
+      drivers: data.get('drivers') || '',
+      removed: previous ? previous.removed : []
+    }, meta);
+  }
+
+  function syncChartsForm(state) {
+    var mode = byId('mode');
+    var yearFrom = byId('year_from');
+    var yearTo = byId('year_to');
+    var windowMode = byId('window_mode');
+    var drivers = byId('chart-drivers');
+    var range = state.zoom || { from: state.year_from, to: state.year_to };
+    if (mode) { mode.value = state.mode; }
+    if (yearFrom) { yearFrom.value = range.from; }
+    if (yearTo) { yearTo.value = range.to; }
+    if (windowMode) { windowMode.value = state.window_mode; }
+    if (drivers) { drivers.value = (state.drivers || []).join(','); }
+    applyChartsWindowBounds(state.window_mode, false);
+    var windowInput = byId('moving-window');
+    if (windowInput) { windowInput.value = state.window; }
+  }
+
+  function renderCharts(rows, meta, state) {
+    var statState = {
+      mode: state.mode,
+      weighting: 'race',
+      average: false,
+      threshold: 1,
+      year_from: state.year_from,
+      year_to: state.year_to
+    };
+    var items = getStat(rows, meta, statState);
+    var peakKeys = peakDriverOrder(rows, state);
+    var chartItems = chartItemsFor(items, state, meta, peakKeys);
+    var title = byId('trend-title');
+    var sub = byId('trend-sub');
+    var pill = byId('trend-pill');
+    var metric = DASHBOARD_MODES[state.mode] || DASHBOARD_MODES.win;
+
+    if (title) {
+      title.textContent = (CHART_METRICS[state.mode] || CHART_METRICS.win) +
+        ' rolling average by season';
+    }
+    if (sub) {
+      sub.textContent = ((state.drivers && state.drivers.length) ? 'Showing ' : 'Top ') +
+        chartItems.length + (chartItems.length === 1 ? ' driver by ' : ' drivers by ') +
+        metric.label.toLowerCase() + '. Click a driver below to hide or show their line.';
+    }
+    if (pill) {
+      var range = state.zoom || { from: state.year_from, to: state.year_to };
+      pill.textContent = range.from + ' – ' + range.to;
+    }
+
+    syncChartsForm(state);
+    window.F1ChartsTrend = {
+      draw: function () {
+        renderTrend(rows, state, chartItems, state.zoom || null);
+      },
+      removeUnselected: function () {
+        var removed = state.removed || (state.removed = []);
+        var changed = false;
+        chartItems.forEach(function (item) {
+          if (!window.F1Charts.trendIsHidden(item.key)) { return; }
+          if (removed.indexOf(item.key) === -1) { removed.push(item.key); }
+          var index = state.drivers.indexOf(item.key);
+          if (index !== -1) { state.drivers.splice(index, 1); }
+          window.F1Charts.trendClear(item.key);
+          changed = true;
+        });
+        if (!changed) { return; }
+        renderCharts(rows, meta, state);
+      },
+      addDriver: function (key) {
+        key = String(key || '').trim();
+        if (!key) { return; }
+        window.F1Charts.trendShow(key);
+        var removed = state.removed || (state.removed = []);
+        var removedIndex = removed.indexOf(key);
+        if (removedIndex !== -1) { removed.splice(removedIndex, 1); }
+        if (state.drivers.indexOf(key) === -1) { state.drivers.push(key); }
+        renderCharts(rows, meta, state);
+      },
+      aggregate: function () {
+        if (!window.F1Charts || !window.F1Charts.trendSpan) { return; }
+        var trend = seasonTrend(rows, state, chartItems);
+        var span = window.F1Charts.trendSpan(
+          trend.drivers,
+          state.mode,
+          state.window,
+          trend.labels,
+          state.window_mode
+        );
+        if (!span) { return; }
+        state.zoom = { from: span[0], to: span[1] };
+        syncChartsForm(state);
+        var pill = byId('trend-pill');
+        if (pill) { pill.textContent = span[0] + ' – ' + span[1]; }
+        renderTrend(rows, state, chartItems, state.zoom);
+      }
+    };
+    renderTrend(rows, state, chartItems, state.zoom || null);
+    markReady();
+  }
+
+  function chartDriverKey(input, options) {
+    var keyInput = byId('chart-driver-key');
+    var key = keyInput ? String(keyInput.value || '').trim() : '';
+    if (!key && input) {
+      var label = input.value.trim().toLowerCase();
+      for (var index = 0; index < options.length; index += 1) {
+        if (String(options[index].label).toLowerCase() === label) {
+          key = String(options[index].value);
+          break;
+        }
+      }
+    }
+    return key;
+  }
+
+  function initCharts() {
+    var form = byId('charts-form');
+    if (!form) {
+      return;
+    }
+    var rows = null;
+    var meta = null;
+    var state = null;
+    var driverOptionsEl = byId('chart-driver-options');
+    var driverOptions = [];
+    try {
+      driverOptions = driverOptionsEl ? JSON.parse(driverOptionsEl.textContent) : [];
+    } catch (error) {
+      driverOptions = [];
+    }
+
+    function render() {
+      if (!rows || !meta || !state) {
+        return;
+      }
+      renderCharts(rows, meta, state);
+    }
+
+    function go(next) {
+      state = cleanCharts(next, meta);
+      navigate(state);
+      render();
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (meta) {
+        go(chartsFromForm(form, meta, state));
+      }
+    });
+    ['mode', 'year_from', 'year_to'].forEach(function (id) {
+      var el = byId(id);
+      if (!el) { return; }
+      el.addEventListener('change', function () {
+        if (meta) { go(chartsFromForm(form, meta, state)); }
+      });
+    });
+
+    var windowMode = byId('window_mode');
+    if (windowMode) {
+      windowMode.addEventListener('change', function () {
+        var nextMode = windowMode.value === 'month' ? 'month' : 'race';
+        applyChartsWindowBounds(nextMode, true);
+        if (state) {
+          state.window_mode = nextMode;
+          state.window = parseInt(byId('moving-window').value, 10) || state.window;
+        }
+        if (window.F1ChartsTrend) { window.F1ChartsTrend.draw(); }
+      });
+    }
+    var windowInput = byId('moving-window');
+    if (windowInput) {
+      windowInput.addEventListener('input', function () {
+        if (state) { state.window = parseInt(windowInput.value, 10) || state.window; }
+        if (window.F1ChartsTrend) { window.F1ChartsTrend.draw(); }
+      });
+      windowInput.addEventListener('change', function () {
+        applyChartsWindowBounds(
+          windowMode && windowMode.value === 'month' ? 'month' : 'race',
+          false
+        );
+        if (state) { state.window = parseInt(windowInput.value, 10) || state.window; }
+        if (window.F1ChartsTrend) { window.F1ChartsTrend.draw(); }
+      });
+    }
+
+    var aggregateButton = byId('charts-aggregate');
+    if (aggregateButton) {
+      aggregateButton.addEventListener('click', function () {
+        if (window.F1ChartsTrend) { window.F1ChartsTrend.aggregate(); }
+      });
+    }
+
+    var removeButton = byId('trend-remove-unselected');
+    if (removeButton) {
+      removeButton.addEventListener('click', function () {
+        if (window.F1ChartsTrend) { window.F1ChartsTrend.removeUnselected(); }
+      });
+    }
+
+    var addButton = byId('trend-add-driver');
+    if (addButton) {
+      addButton.addEventListener('click', function () {
+        var input = byId('chart-driver-input');
+        var key = chartDriverKey(input, driverOptions);
+        var keyInput = byId('chart-driver-key');
+        if (input) { input.value = ''; }
+        if (keyInput) { keyInput.value = ''; }
+        if (key && window.F1ChartsTrend) { window.F1ChartsTrend.addDriver(key); }
+      });
+    }
+
+    window.addEventListener('popstate', function () {
+      if (meta) {
+        state = readChartsState(meta);
+        render();
+      }
+    });
+
+    Promise.all([loadJSON('meta.json'), loadJSON('results.json')])
+      .then(function (values) {
+        meta = values[0];
+        rows = values[1];
+        state = readChartsState(meta);
+        render();
+      })
+      .catch(showError);
+  }
+
   /* -------------------------------------------------------------- bootstrap */
   function init() {
     if (pageName === 'results') {
@@ -1462,6 +1938,8 @@
       initDrivers();
     } else if (pageName === 'dashboard') {
       initDashboard();
+    } else if (pageName === 'charts') {
+      initCharts();
     }
   }
 

@@ -21,6 +21,7 @@ from django.test import Client
 
 from results import stats
 from results.models import RaceResult
+from results.race_names import race_month
 from results.stats import ROW_FIELDS, team_color
 
 
@@ -90,6 +91,7 @@ class Command(BaseCommand):
             .iterator(chunk_size=4000)
         ):
             row['color'] = team_color(row['team_color'], row['team_id'])
+            row['month'] = race_month(row['year'], row['round'])
             rows.append(row)
 
         driver_items = stats.entity_directory(group_by='driver')
@@ -206,6 +208,7 @@ class Command(BaseCommand):
 
     def export_pages(self):
         self.write_page('index.html', self.render('/'), page='dashboard')
+        self.write_page('charts/index.html', self.render('/charts/'), page='charts')
         self.write_page('results/index.html', self.render('/results/'), page='results')
         self.write_page('drivers/index.html', self.render('/drivers/'), page='drivers')
 

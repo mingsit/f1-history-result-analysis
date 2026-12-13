@@ -482,18 +482,25 @@ def constructor_standings(year):
 def driver_race_series(year_from=None, year_to=None, driver_ids=None):
     """Per-driver race results in chronological order, for moving averages.
 
-    ``labels`` lists the seasons present in the range and ``drivers`` holds one
-    entry per driver with parallel ``years`` and stat arrays. Sending race-level
-    values (rather than a pre-computed average) lets the client rebuild the
-    rolling average when the ``n``-race window changes, without another request.
+    ``labels`` cover only the selected range. Each driver's arrays include
+    their races from before ``year_from``, and ``calendar`` includes every race
+    up to ``year_to``. The history is needed so a 2020 window still counts a
+    driver's 2019 results instead of starting from zero, and so a month window
+    can divide by all races held in that period (including races before the
+    driver's debut, which count as zero). ``range_start`` is the index of the
+    driver's first race inside the range.
 
-    Shared drives are collapsed to one entry per driver and race (best finish),
-    matching ``get_stat()``.
+    Sending race-level values (rather than a pre-computed average) lets the
+    client rebuild the rolling average when the ``n``-race window changes,
+    without another request. Shared drives are collapsed to one entry per
+    driver and race (best finish), matching ``get_stat()``.
     """
-    rows = _rows(year_from=year_from, year_to=year_to)
+    # Keep pre-range history for the rolling window, but nothing after year_to.
+    rows = _rows(year_to=year_to)
     if not rows:
-        return {'labels': [], 'drivers': []}
+        return {'labels': [], 'calendar': [], 'drivers': []}
 
+    range_from = year_from if year_from is not None else 0
     allowed = set(driver_ids) if driver_ids else None
     entries = {}
     for row in rows:
@@ -523,6 +530,7 @@ def driver_race_series(year_from=None, year_to=None, driver_ids=None):
         series_by_driver[driver_id].append({
             'year': year,
             'round': round_number,
+            'month': race_names.race_month(year, round_number),
             'win': 1 if position == 1 else 0,
             'podium': 1 if position is not None and position <= 3 else 0,
             'point': round(_latest_points(position), 3),
@@ -531,18 +539,76 @@ def driver_race_series(year_from=None, year_to=None, driver_ids=None):
     drivers = []
     for driver_id, series in series_by_driver.items():
         series.sort(key=lambda item: (item['year'], item['round']))
+        range_start = 0
+        while range_start < len(series) and series[range_start]['year'] < range_from:
+            range_start += 1
+        # Drivers with no race in the selected range do not get a line.
+        if range_start >= len(series):
+            continue
         drivers.append({
             'key': driver_id,
+            'range_start': range_start,
             'years': [item['year'] for item in series],
+            'rounds': [item['round'] for item in series],
+            'months': [item['month'] for item in series],
             'win': [item['win'] for item in series],
             'podium': [item['podium'] for item in series],
             'point': [item['point'] for item in series],
         })
 
+    # Every race up to year_to, including pre-range history, so month windows
+    # can divide by all races held in the period. The client filters these
+    # entries for the visible timeline.
+    calendar = {}
+    for row in rows:
+        key = (row['year'], row['round'])
+        if key not in calendar:
+            calendar[key] = race_names.race_month(row['year'], row['round'])
+    calendar_points = [
+        {'year': year, 'round': round_number, 'month': month}
+        for (year, round_number), month in sorted(calendar.items())
+    ]
+
     return {
-        'labels': sorted({row['year'] for row in rows}),
+        'labels': sorted({row['year'] for row in rows if row['year'] >= range_from}),
+        'calendar': calendar_points,
         'drivers': drivers,
     }
+
+
+@lru_cache(maxsize=64)
+def driver_peak_order(year_from=None, year_to=None, mode='win', window=20):
+    """Driver keys ordered by their highest rolling average.
+
+    Matches the rolling-average chart: the numerator is the driver's last up
+    to ``window`` starts, but the denominator is always the full window size.
+    A first-race win is therefore ``1 / window``, not ``100%``. The peak is
+    taken inside the selected range, using earlier results only as context.
+    """
+    mode = _clean_mode(mode)
+    window = max(1, int(window))
+    series = driver_race_series(year_from, year_to)
+    ranking = []
+    for driver in series['drivers']:
+        queue = []
+        total = 0.0
+        peak = 0.0
+        range_start = int(driver.get('range_start') or 0)
+        for index, raw_value in enumerate(driver[mode]):
+            value = float(raw_value or 0)
+            queue.append(value)
+            total += value
+            if len(queue) > window:
+                total -= queue.pop(0)
+            if index < range_start:
+                continue
+            average = total / window
+            if average > peak:
+                peak = average
+        if peak > 0:
+            ranking.append((driver['key'], peak))
+    ranking.sort(key=lambda item: (-item[1], item[0]))
+    return tuple(key for key, _peak in ranking)
 
 
 @lru_cache(maxsize=32)

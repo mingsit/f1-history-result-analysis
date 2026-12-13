@@ -107,48 +107,6 @@ def dashboard(request):
     }
     chart_height = max(320, len(chart_items) * 30)
 
-    top_driver_ids = [item['key'] for item in chart_items]
-    series = stats.driver_race_series(year_from, year_to, driver_ids=top_driver_ids)
-    chart_by_key = {item['key']: item for item in chart_items}
-    order = {key: index for index, key in enumerate(top_driver_ids)}
-    trend_drivers = []
-    for entry in sorted(
-        series['drivers'],
-        key=lambda item: order.get(item['key'], len(order)),
-    ):
-        info = chart_by_key.get(entry['key'])
-        if not info:
-            continue
-        # Reuse the bar-chart colour so each trend line matches its bar.
-        color = (info.get('color') or '').strip() or '#8ec5ff'
-        trend_drivers.append({
-            'key': entry['key'],
-            'name': info['name'],
-            'color': color,
-            'years': entry['years'],
-            'win': entry['win'],
-            'podium': entry['podium'],
-            'point': entry['point'],
-        })
-    trend = {
-        'labels': series['labels'],
-        'drivers': trend_drivers,
-        'mode': mode,
-        'metric': {
-            'win': 'Wins',
-            'podium': 'Podiums',
-            'point': 'Adjusted points',
-        }[mode],
-        'unit': {
-            'win': ' wins per race',
-            'podium': ' podiums per race',
-            'point': ' adjusted pts per race',
-        }[mode],
-        'window': 20,
-        'driver_count': len(trend_drivers),
-        'point_max': max(stats.POINT_SYSTEM),
-    }
-
     context = {
         'active': 'dashboard',
         'summary': summary,
@@ -167,9 +125,156 @@ def dashboard(request):
         'total_entities': len(all_items),
         'chart': chart,
         'chart_height': chart_height,
-        'trend': trend,
     }
     return render(request, 'results/dashboard.html', context)
+
+
+DEFAULT_TREND_WINDOW = {'race': 20, 'month': 24}
+TREND_WINDOW_RANGE = {'race': (1, 200), 'month': (12, 60)}
+
+
+def charts(request):
+    """Rolling-average chart with a race- or month-based window."""
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    min_year, max_year = summary['min_year'], summary['max_year']
+
+    mode = request.GET.get('mode', 'win').lower()
+    if mode not in stats.MODES:
+        mode = 'win'
+
+    year_from = _clamp(_as_int(request.GET.get('year_from'), min_year), min_year, max_year)
+    year_to = _clamp(_as_int(request.GET.get('year_to'), max_year), min_year, max_year)
+    if year_from > year_to:
+        year_from, year_to = year_to, year_from
+
+    window_mode = 'month' if request.GET.get('window_mode') == 'month' else 'race'
+    window_size = _as_int(request.GET.get('window'), DEFAULT_TREND_WINDOW[window_mode])
+    if not window_size or window_size < 1:
+        window_size = DEFAULT_TREND_WINDOW[window_mode]
+    low, high = TREND_WINDOW_RANGE[window_mode]
+    window_size = _clamp(window_size, low, high)
+
+    requested_keys = []
+    for key in request.GET.get('drivers', '').split(','):
+        key = key.strip()
+        if key and key not in requested_keys:
+            requested_keys.append(key)
+        if len(requested_keys) >= 50:
+            break
+
+    all_items = stats.get_stat(
+        mode=mode,
+        year_from=year_from,
+        year_to=year_to,
+        equal_year_weight=False,
+        average=False,
+        average_threshold=1,
+        limit=None,
+    )
+    driver_directory = stats.entity_directory(group_by='driver')
+    directory_by_key = {item['key']: item for item in driver_directory}
+    selected_keys = [key for key in requested_keys if key in directory_by_key]
+
+    item_by_key = {item['key']: item for item in all_items}
+    # Default lines are the 20 drivers with the highest peak rolling average
+    # for the selected statistic. The peak uses the chart's fixed 20-race
+    # denominator, so a single early win counts as 1/20 rather than 100%.
+    chart_items = []
+    for key in stats.driver_peak_order(
+        year_from, year_to, mode, DEFAULT_TREND_WINDOW['race']
+    ):
+        item = item_by_key.get(key)
+        if item is not None:
+            chart_items.append(item)
+        if len(chart_items) >= 20:
+            break
+    seen = {item['key'] for item in chart_items}
+    for key in selected_keys:
+        if key in seen:
+            continue
+        item = item_by_key.get(key)
+        if item is None:
+            entry = directory_by_key[key]
+            item = {
+                'key': key,
+                'name': entry['name'],
+                'color': entry['color'] or '#8ec5ff',
+            }
+        chart_items.append(item)
+        seen.add(key)
+    top_driver_ids = [item['key'] for item in chart_items]
+    series = stats.driver_race_series(year_from, year_to, driver_ids=top_driver_ids)
+    chart_by_key = {item['key']: item for item in chart_items}
+    order = {key: index for index, key in enumerate(top_driver_ids)}
+    trend_drivers = []
+    for entry in sorted(
+        series['drivers'],
+        key=lambda item: order.get(item['key'], len(order)),
+    ):
+        info = chart_by_key.get(entry['key'])
+        if not info:
+            continue
+        # Reuse the bar-chart colour so each trend line matches its bar.
+        color = (info.get('color') or '').strip() or '#8ec5ff'
+        trend_drivers.append({
+            'key': entry['key'],
+            'name': info['name'],
+            'color': color,
+            'range_start': entry.get('range_start', 0),
+            'years': entry['years'],
+            'rounds': entry.get('rounds', []),
+            'months': entry.get('months', []),
+            'win': entry['win'],
+            'podium': entry['podium'],
+            'point': entry['point'],
+        })
+    trend = {
+        'labels': series['labels'],
+        'calendar': series.get('calendar', []),
+        'drivers': trend_drivers,
+        'mode': mode,
+        'metric': {
+            'win': 'Wins',
+            'podium': 'Podiums',
+            'point': 'Adjusted points',
+        }[mode],
+        'unit': {
+            'win': ' wins per race',
+            'podium': ' podiums per race',
+            'point': ' adjusted pts per race',
+        }[mode],
+        'window': window_size,
+        'window_mode': window_mode,
+        'driver_count': len(trend_drivers),
+        'point_max': max(stats.POINT_SYSTEM),
+    }
+
+    context = {
+        'active': 'charts',
+        'summary': summary,
+        'mode': mode,
+        'modes': stats.MODES,
+        'year_from': year_from,
+        'year_to': year_to,
+        'min_year': min_year,
+        'max_year': max_year,
+        'window_mode': window_mode,
+        'window_size': window_size,
+        'metric_label': stats.MODES[mode],
+        'drivers_param': ','.join(selected_keys),
+        'driver_options': sorted(
+            (
+                {'label': item['name'], 'value': item['key']}
+                for item in driver_directory
+            ),
+            key=lambda option: option['label'].lower(),
+        ),
+        'trend': trend,
+    }
+    return render(request, 'results/charts.html', context)
 
 
 def results_list(request):

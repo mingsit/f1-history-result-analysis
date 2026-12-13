@@ -213,6 +213,93 @@
     return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
   }
 
+  // HTML tooltip for the rolling-average chart so each row can style the
+  // driver name in its line colour and show whether the line is solid/dotted.
+  var trendTooltipEl = null;
+
+  function trendTooltipElement() {
+    if (!trendTooltipEl) {
+      trendTooltipEl = document.createElement('div');
+      trendTooltipEl.className = 'chart-tooltip';
+      trendTooltipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(trendTooltipEl);
+    }
+    return trendTooltipEl;
+  }
+
+  function hideTrendTooltip() {
+    if (trendTooltipEl) { trendTooltipEl.classList.remove('visible'); }
+  }
+
+  function positionTrendTooltip(el, chart, tooltip) {
+    var rect = chart.canvas.getBoundingClientRect();
+    var left = rect.left + tooltip.caretX + 14;
+    var top = rect.top + tooltip.caretY + 14;
+    el.classList.add('visible');
+    var box = el.getBoundingClientRect();
+    var pad = 10;
+    if (left + box.width > window.innerWidth - pad) {
+      left = rect.left + tooltip.caretX - box.width - 14;
+    }
+    if (top + box.height > window.innerHeight - pad) {
+      top = rect.top + tooltip.caretY - box.height - 14;
+    }
+    el.style.left = Math.max(pad, Math.round(left)) + 'px';
+    el.style.top = Math.max(pad, Math.round(top)) + 'px';
+  }
+
+  function renderTrendTooltip(context, averageText) {
+    var tooltip = context.tooltip;
+    var el = trendTooltipElement();
+    if (!tooltip || tooltip.opacity === 0 || !tooltip.dataPoints || !tooltip.dataPoints.length) {
+      el.classList.remove('visible');
+      return;
+    }
+
+    el.innerHTML = '';
+    var titleText = (tooltip.title || []).join(' ');
+    if (titleText) {
+      var heading = document.createElement('div');
+      heading.className = 'chart-tooltip-title';
+      heading.textContent = titleText;
+      el.appendChild(heading);
+    }
+
+    // Highest value first so the strongest driver at the hovered season is
+    // always at the top of the tooltip.
+    tooltip.dataPoints.slice().sort(function (first, second) {
+      var a = Number(first.parsed && first.parsed.y);
+      var b = Number(second.parsed && second.parsed.y);
+      var aValid = isFinite(a);
+      var bValid = isFinite(b);
+      if (!aValid && !bValid) { return 0; }
+      if (!aValid) { return 1; }
+      if (!bValid) { return -1; }
+      return b - a;
+    }).forEach(function (point) {
+      var dataset = point.dataset ||
+        (context.chart.data.datasets || [])[point.datasetIndex] || {};
+      var dotted = Boolean(dataset.borderDash && dataset.borderDash.length);
+      var row = document.createElement('div');
+      row.className = 'chart-tooltip-row';
+
+      var name = document.createElement('span');
+      name.className = 'chart-tooltip-name' + (dotted ? ' dotted' : '');
+      name.style.color = dataset.borderColor || '#c9d1e0';
+      name.textContent = dataset.label || point.label || '';
+      row.appendChild(name);
+
+      var value = document.createElement('span');
+      value.className = 'chart-tooltip-value';
+      value.textContent = ': ' + averageText(point.parsed.y);
+      row.appendChild(value);
+
+      el.appendChild(row);
+    });
+
+    positionTrendTooltip(el, context.chart, tooltip);
+  }
+
   function baseOptions() {
     return {
       responsive: true,
@@ -357,56 +444,362 @@
     });
   }
 
-  function movingAverageSeries(driver, mode, size, labels) {
+  // Aim for roughly this many points on the rolling chart. With a wide range
+  // that means ~2 samples per season (mid-season values); with a narrow
+  // Aggregate-time zoom it approaches one sample per round.
+  var TREND_TARGET_POINTS = 150;
+
+  function trendRaceKey(year, round) {
+    return parseInt(year, 10) * 1000 + (parseInt(round, 10) || 0);
+  }
+
+  function trendPointKey(point) {
+    return trendRaceKey(point.year, point.round == null ? 999 : point.round);
+  }
+
+  // Build the x-axis samples for the visible season range. Each sample is a
+  // real race (year + round) for the calendar, so tooltips can identify e.g.
+  // "2025 R8" while the axis itself stays scaled by season.
+  function buildTrendTimeline(data, fromYear, toYear) {
+    var calendar = Object.create(null);
+    (data.calendar || []).forEach(function (race) {
+      var year = parseInt(race.year, 10);
+      var round = parseInt(race.round, 10);
+      if (!year || !round || year < fromYear || year > toYear) { return; }
+      var entry = calendar[year] || (calendar[year] = Object.create(null));
+      if (!(round in entry)) { entry[round] = parseInt(race.month, 10) || 12; }
+    });
+
+    // Fallback when the payload has no separate calendar: reconstruct each
+    // driver's rounds, falling back to its race order within a season.
+    (data.drivers || []).forEach(function (driver) {
+      var years = driver.years || [];
+      var rounds = driver.rounds || [];
+      var months = driver.months || [];
+      var order = Object.create(null);
+      years.forEach(function (rawYear, index) {
+        var year = parseInt(rawYear, 10);
+        if (!year || year < fromYear || year > toYear) { return; }
+        var round = parseInt(rounds[index], 10);
+        if (!round) {
+          order[year] = (order[year] || 0) + 1;
+          round = order[year];
+        }
+        var entry = calendar[year] || (calendar[year] = Object.create(null));
+        if (!(round in entry)) {
+          entry[round] = parseInt(months[index], 10) || 12;
+        }
+      });
+    });
+
+    var seasons = [];
+    var seen = Object.create(null);
+    (data.labels || []).forEach(function (rawYear) {
+      var year = parseInt(rawYear, 10);
+      if (!year || year < fromYear || year > toYear || seen[year]) { return; }
+      seen[year] = true;
+      seasons.push(year);
+    });
+    Object.keys(calendar).forEach(function (rawYear) {
+      var year = parseInt(rawYear, 10);
+      if (!year || year < fromYear || year > toYear || seen[year]) { return; }
+      seen[year] = true;
+      seasons.push(year);
+    });
+    seasons.sort(function (first, second) { return first - second; });
+
+    var perSeason = Math.max(1, Math.round(TREND_TARGET_POINTS / Math.max(1, seasons.length)));
+    var points = [];
+    seasons.forEach(function (year) {
+      var info = calendar[year];
+      var rounds = info ? Object.keys(info).map(function (round) {
+        return parseInt(round, 10);
+      }).sort(function (first, second) { return first - second; }) : [];
+
+      if (!rounds.length) {
+        points.push({
+          year: year,
+          round: null,
+          month: 12,
+          x: year + 0.5,
+          label: String(year),
+        });
+        return;
+      }
+
+      var picks;
+      if (rounds.length <= perSeason) {
+        picks = rounds.slice();
+      } else {
+        picks = [];
+        for (var index = 1; index <= perSeason; index += 1) {
+          var position = Math.round(rounds.length * index / (perSeason + 1)) - 1;
+          if (position < 0) { position = 0; }
+          if (position >= rounds.length) { position = rounds.length - 1; }
+          var round = rounds[position];
+          if (picks.indexOf(round) === -1) { picks.push(round); }
+        }
+      }
+
+      picks.forEach(function (round) {
+        var rank = rounds.indexOf(round);
+        var fraction = rounds.length <= 1 ? 0.5 : rank / rounds.length;
+        points.push({
+          year: year,
+          round: round,
+          month: info[round] || 12,
+          x: year + fraction,
+          label: year + ' R' + round,
+        });
+      });
+    });
+    return points;
+  }
+
+  // Average of the driver's previous ``size`` races as of each sampled point.
+  // The pointer holds the last average between races so lines stay continuous
+  // across rounds the driver did not enter.
+  function trendRaceValues(driver, mode, size, timeline) {
     var values = driver[mode] || [];
     var years = driver.years || [];
+    var rounds = driver.rounds || [];
+    var total = years.length;
+    if (!total) {
+      return timeline.map(function () { return null; });
+    }
+
     var windowSize = Math.max(1, parseInt(size, 10) || 1);
+    var rolling = new Array(total);
+    var queue = [];
+    var sum = 0;
+    for (var index = 0; index < total; index += 1) {
+      var value = Number(values[index]) || 0;
+      queue.push(value);
+      sum += value;
+      if (queue.length > windowSize) { sum -= queue.shift(); }
+      // Fixed denominator: a driver with only a few starts must not read as
+      // 100% after one win. The numerator still only contains the driver's own
+      // starts, but early values are discounted by the full window size.
+      rolling[index] = Math.round((sum / windowSize) * 1000) / 1000;
+    }
+
+    var racedYears = Object.create(null);
+    years.forEach(function (year) { racedYears[year] = true; });
+    var firstYear = parseInt(years[0], 10);
+    var lastYear = parseInt(years[total - 1], 10);
+    var firstKey = trendRaceKey(years[0], rounds.length ? rounds[0] : 0);
+    var lastKey = trendRaceKey(years[total - 1],
+      rounds.length ? rounds[total - 1] : 999);
     var result = [];
-    var windowValues = [];
-    var total = 0;
-    var index = 0;
-    var firstYear = years.length ? years[0] : null;
-    var lastYear = years.length ? years[years.length - 1] : null;
-    labels.forEach(function (year) {
-      var raced = false;
-      while (index < years.length && years[index] === year) {
-        var value = Number(values[index]) || 0;
-        windowValues.push(value);
-        total += value;
-        if (windowValues.length > windowSize) {
-          total -= windowValues.shift();
-        }
-        index += 1;
-        raced = true;
+    var cursor = -1;
+
+    timeline.forEach(function (point) {
+      var pointKey = trendPointKey(point);
+      while (cursor + 1 < total) {
+        var nextRound = rounds.length ? rounds[cursor + 1] : 0;
+        if (trendRaceKey(years[cursor + 1], nextRound) > pointKey) { break; }
+        cursor += 1;
       }
-      var insideCareer = firstYear !== null && year >= firstYear && year <= lastYear;
-      if (raced && windowValues.length) {
-        result.push(Math.round((total / windowValues.length) * 1000) / 1000);
-      } else if (insideCareer) {
+      if (pointKey < firstKey || pointKey > lastKey) {
+        result.push(null);
+      } else if (!racedYears[point.year]) {
         // A sit-out season between two active seasons counts as zero so a
         // returning driver (e.g. Schumacher 2007-2009) keeps a continuous line.
-        result.push(0);
+        result.push(point.year >= firstYear && point.year <= lastYear ? 0 : null);
       } else {
-        // Outside the driver's career the line starts/ends at their first and
-        // last season instead of trailing zeros across the whole range.
-        result.push(null);
+        result.push(cursor >= 0 ? rolling[cursor] : null);
       }
     });
     return result;
   }
 
-  function trendHidden() {
-    if (!window.F1TrendHidden) { window.F1TrendHidden = Object.create(null); }
-    return window.F1TrendHidden;
+  // Month-based window: the window covers the previous ``size`` calendar
+  // months, but the average is divided by every championship race held in that
+  // period. A driver's own results are the numerator, so races before their
+  // debut (and races they sat out) count as zero instead of shrinking the
+  // denominator. This mirrors race mode, where the divisor is the full window.
+  function trendMonthValues(driver, mode, size, timeline, calendar) {
+    var values = driver[mode] || [];
+    var years = driver.years || [];
+    var months = driver.months || [];
+    var total = years.length;
+
+    var windowSize = Math.max(1, parseInt(size, 10) || 1);
+    var races = [];
+    for (var index = 0; index < total; index += 1) {
+      var month = parseInt(months[index], 10);
+      if (!month || month < 1 || month > 12) { month = 12; }
+      var year = parseInt(years[index], 10);
+      races.push({
+        monthIndex: year * 12 + (month - 1),
+        value: Number(values[index]) || 0,
+      });
+    }
+
+    // All championship races (not just this driver's starts) ordered by the
+    // same month scale, so the divisor can include races before a debut.
+    var calendarRaces = [];
+    (calendar || []).forEach(function (race) {
+      var year = parseInt(race.year, 10);
+      if (!isFinite(year)) { return; }
+      var month = parseInt(race.month, 10);
+      if (!month || month < 1 || month > 12) { month = 12; }
+      calendarRaces.push({
+        monthIndex: year * 12 + (month - 1),
+        round: parseInt(race.round, 10) || 0,
+      });
+    });
+    calendarRaces.sort(function (first, second) {
+      return first.monthIndex - second.monthIndex || first.round - second.round;
+    });
+
+    if (!total) {
+      return timeline.map(function () { return null; });
+    }
+
+    var lastMonth = races[total - 1].monthIndex;
+    var result = [];
+    var cursor = 0;
+    var queue = [];
+    var sum = 0;
+    var calendarCursor = 0;
+    var calendarQueue = [];
+
+    timeline.forEach(function (point) {
+      var endMonth = point.round == null
+        ? point.year * 12 + 11
+        : point.year * 12 + ((point.month || 12) - 1);
+      var fromMonth = endMonth - windowSize + 1;
+
+      // Keep a second queue of all races in the same month window. Its length
+      // is the denominator, so a first-race win is divided by every race held
+      // since the start of the window rather than by one start.
+      while (calendarCursor < calendarRaces.length &&
+          calendarRaces[calendarCursor].monthIndex <= endMonth) {
+        calendarQueue.push(calendarRaces[calendarCursor]);
+        calendarCursor += 1;
+      }
+      while (calendarQueue.length && calendarQueue[0].monthIndex < fromMonth) {
+        calendarQueue.shift();
+      }
+
+      while (cursor < total && races[cursor].monthIndex <= endMonth) {
+        queue.push(races[cursor]);
+        sum += races[cursor].value;
+        cursor += 1;
+      }
+      while (queue.length && queue[0].monthIndex < fromMonth) {
+        sum -= queue.shift().value;
+      }
+
+      if (endMonth > lastMonth) {
+        // The driver has retired; stop the line rather than extending a flat
+        // zero through the remaining seasons.
+        result.push(null);
+        return;
+      }
+      var raceCount = calendarQueue.length;
+      result.push(raceCount
+        ? Math.round((sum / raceCount) * 1000) / 1000
+        : 0);
+    });
+    return result;
+  }
+
+  function trendAxisStep(fromYear, toYear) {
+    var span = Math.max(1, toYear - fromYear);
+    var steps = [1, 2, 5, 10, 20, 25, 50, 100];
+    for (var index = 0; index < steps.length; index += 1) {
+      if (span / steps[index] <= 12) { return steps[index]; }
+    }
+    return Math.ceil(span / 12);
+  }
+
+  function trendState() {
+    if (!window.F1TrendState) {
+      window.F1TrendState = { hideAll: false, hidden: Object.create(null), shown: Object.create(null) };
+    }
+    return window.F1TrendState;
+  }
+
+  function trendIsHidden(key) {
+    var state = trendState();
+    if (state.hideAll) {
+      return !state.shown[key];
+    }
+    return Boolean(state.hidden[key]);
+  }
+
+  function trendSetHidden(key, hidden) {
+    var state = trendState();
+    if (state.hideAll) {
+      if (hidden) { delete state.shown[key]; }
+      else { state.shown[key] = true; }
+      return;
+    }
+    if (hidden) { state.hidden[key] = true; }
+    else { delete state.hidden[key]; }
+  }
+
+  function trendShowKey(key) {
+    trendSetHidden(key, false);
+  }
+
+  function trendClearKey(key) {
+    var state = trendState();
+    delete state.hidden[key];
+    delete state.shown[key];
+  }
+
+  function trendSetHideAllDefault(hideAll) {
+    var state = trendState();
+    state.hideAll = !!hideAll;
+    state.hidden = Object.create(null);
+    state.shown = Object.create(null);
+  }
+
+  // First and last season in which any currently selected (not hidden) driver
+  // was active. Used by the "Aggregate time" button so the zoom starts at a
+  // career debut and ends at a final season, not at the first non-zero average
+  // (which would cut off the early races that feed the rolling window). Driver
+  // histories include races before the selected range, so clamp the span back
+  // to the visible range.
+  function trendActiveSpan(drivers, mode, size, labels, windowMode) {
+    var first = null;
+    var last = null;
+    (drivers || []).forEach(function (driver) {
+      if (trendIsHidden(driver.key)) { return; }
+      var years = driver.years || [];
+      if (!years.length) { return; }
+      var start = years[0];
+      var end = years[years.length - 1];
+      if (first === null || start < first) { first = start; }
+      if (last === null || end > last) { last = end; }
+    });
+    if (first === null) { return null; }
+
+    var minYear = null;
+    var maxYear = null;
+    (labels || []).forEach(function (rawYear) {
+      var year = parseInt(rawYear, 10);
+      if (!isFinite(year)) { return; }
+      if (minYear === null || year < minYear) { minYear = year; }
+      if (maxYear === null || year > maxYear) { maxYear = year; }
+    });
+    if (minYear !== null) {
+      if (last < minYear || first > maxYear) { return null; }
+      if (first < minYear) { first = minYear; }
+      if (last > maxYear) { last = maxYear; }
+    }
+    return [first, last];
   }
 
   var trendDriverList = [];
   var trendRedraw = null;
 
   function allTrendHidden(drivers) {
-    var hidden = trendHidden();
     return drivers.length > 0 && drivers.every(function (driver) {
-      return Boolean(hidden[driver.key]);
+      return trendIsHidden(driver.key);
     });
   }
 
@@ -414,18 +807,18 @@
     var button = document.getElementById('trend-toggle-all');
     if (!button) { return; }
     var allHidden = allTrendHidden(trendDriverList);
-    button.textContent = allHidden ? 'Show all' : 'Hide all';
+    button.textContent = allHidden ? 'Select all' : 'Deselect all';
     button.setAttribute('aria-pressed', allHidden ? 'true' : 'false');
   }
 
   // Solid lines by default. A driver only becomes dotted when another driver
   // shares its colour, raced in an overlapping period and has a higher peak,
   // so same-colour lines that can collide stay distinguishable.
-  function assignTrendLineStyles(drivers, mode, size, labels) {
-    var info = drivers.map(function (driver) {
-      var values = movingAverageSeries(driver, mode, size, labels);
+  function assignTrendLineStyles(series) {
+    var info = series.map(function (entry) {
+      var driver = entry.driver;
       var peak = 0;
-      values.forEach(function (value) {
+      entry.values.forEach(function (value) {
         if (value !== null && value > peak) { peak = value; }
       });
       var years = driver.years || [];
@@ -458,15 +851,15 @@
     if (!container) { return; }
     trendDriverList = drivers;
     trendRedraw = redraw;
-    var hidden = trendHidden();
     container.innerHTML = '';
     drivers.forEach(function (driver) {
+      var isHidden = trendIsHidden(driver.key);
       var chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'trend-chip' +
-        (hidden[driver.key] ? ' off' : '') +
+        (isHidden ? ' off' : '') +
         (driver.dash && driver.dash.length ? ' dotted' : '');
-      chip.setAttribute('aria-pressed', hidden[driver.key] ? 'false' : 'true');
+      chip.setAttribute('aria-pressed', isHidden ? 'false' : 'true');
       chip.style.setProperty('--chip-color', driver.color);
       var dot = document.createElement('span');
       dot.className = 'dot';
@@ -474,11 +867,7 @@
       chip.appendChild(dot);
       chip.appendChild(document.createTextNode(driver.name));
       chip.addEventListener('click', function () {
-        if (hidden[driver.key]) {
-          delete hidden[driver.key];
-        } else {
-          hidden[driver.key] = true;
-        }
+        trendSetHidden(driver.key, !trendIsHidden(driver.key));
         redraw();
       });
       container.appendChild(chip);
@@ -489,14 +878,10 @@
       toggle.dataset.bound = '1';
       toggle.addEventListener('click', function () {
         var currentlyAllHidden = allTrendHidden(trendDriverList);
-        var state = trendHidden();
-        trendDriverList.forEach(function (driver) {
-          if (currentlyAllHidden) {
-            delete state[driver.key];
-          } else {
-            state[driver.key] = true;
-          }
-        });
+        // Toggle a global default so drivers that appear later (e.g. after a
+        // statistic/time change) follow the same "all hidden" / "all shown"
+        // state instead of unexpectedly becoming selected.
+        trendSetHideAllDefault(!currentlyAllHidden);
         // Use the latest redraw so the toggle always redraws the chart that is
         // currently on the page, not the one captured when it was first bound.
         if (trendRedraw) { trendRedraw(); }
@@ -505,36 +890,97 @@
     syncTrendToggleAll();
   }
 
-  function renderTrendLine(canvasId, data, windowSize, chipsId) {
+  function renderTrendLine(canvasId, data, windowSize, chipsId, windowMode, labelRange) {
     var canvas = document.getElementById(canvasId);
     if (!canvas) { return; }
     var drivers = data.drivers || [];
-    if (!drivers.length) { return; }
-
     var existing = Chart.getChart(canvas);
     if (existing) { existing.destroy(); }
+    hideTrendTooltip();
+    if (!drivers.length) {
+      // Reset the shared chip list too, otherwise the old toggle handler can
+      // redraw drivers that "Remove unselected" just discarded.
+      if (chipsId) { renderTrendChips(chipsId, [], null); }
+      return;
+    }
 
+    var unit = windowMode === 'month' ? 'month' : 'race';
     var requested = parseInt(windowSize, 10);
     if (!requested || requested < 1) { requested = 1; }
-    if (requested > 200) { requested = 200; }
+    if (requested > 400) { requested = 400; }
 
-    var hidden = trendHidden();
+    // Optional zoom: keep the rolling averages computed from the full history
+    // but only plot samples inside the requested season span. The sample
+    // density adapts to the span, so a wide range shows a couple of points per
+    // season while a narrow range approaches one point per round.
+    var labels = data.labels || [];
+    var fromYear = labels.length ? parseInt(labels[0], 10) : null;
+    var toYear = labels.length ? parseInt(labels[labels.length - 1], 10) : null;
+    if (labelRange) {
+      var rangeFrom = parseInt(labelRange.from, 10);
+      var rangeTo = parseInt(labelRange.to, 10);
+      if (isFinite(rangeFrom)) { fromYear = rangeFrom; }
+      if (isFinite(rangeTo)) { toYear = rangeTo; }
+    }
+    if (!isFinite(fromYear) || !isFinite(toYear)) { return; }
+    if (toYear < fromYear) {
+      var swapYear = fromYear;
+      fromYear = toYear;
+      toYear = swapYear;
+    }
+    if (unit === 'month') {
+      // Month windows need earlier races to divide by, so start the chart one
+      // full window after the dataset starts (1952 for a 24-month average on
+      // 1950 data, 1951 for 12 months). A later selected start is kept as-is.
+      var datasetFirstYear = labels.length ? parseInt(labels[0], 10) : null;
+      (data.calendar || []).forEach(function (race) {
+        var year = parseInt(race.year, 10);
+        if (!isFinite(year)) { return; }
+        if (datasetFirstYear === null || year < datasetFirstYear) {
+          datasetFirstYear = year;
+        }
+      });
+      if (datasetFirstYear !== null) {
+        var minimumStart = datasetFirstYear + requested / 12;
+        if (fromYear < minimumStart) { fromYear = minimumStart; }
+        if (fromYear > toYear) { fromYear = toYear; }
+      }
+    }
+    var timeline = buildTrendTimeline(data, fromYear, toYear);
+
     var mode = data.mode || 'win';
+    // Both modes are rates over the window: race mode divides by the last N
+    // starts, month mode by every race held in the last N months. Wins/podiums
+    // are therefore always percentages (0-100).
     var percent = mode === 'win' || mode === 'podium';
     var noun = { win: 'wins', podium: 'podiums', point: 'points' }[mode] || 'results';
     var trendNumberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
-    assignTrendLineStyles(drivers, mode, requested, data.labels || []);
-    var datasets = drivers.map(function (driver) {
-      var values = movingAverageSeries(driver, mode, requested, data.labels || []);
+
+    var series = drivers.map(function (driver) {
+      var values = unit === 'month'
+        ? trendMonthValues(driver, mode, requested, timeline, data.calendar)
+        : trendRaceValues(driver, mode, requested, timeline);
       if (percent) {
         // Wins/podiums are shown as percentages (0-100) so the axis reads 0%-100%.
         values = values.map(function (value) {
           return value === null ? null : Math.round(value * 1000) / 10;
         });
       }
+      return { driver: driver, values: values };
+    });
+    assignTrendLineStyles(series);
+    var datasets = series.map(function (entry) {
+      var driver = entry.driver;
       return {
         label: driver.name,
-        data: values,
+        data: entry.values.map(function (value, index) {
+          var point = timeline[index];
+          return {
+            x: point.x,
+            y: value,
+            label: point.label,
+          };
+        }),
         borderColor: driver.color,
         backgroundColor: withAlpha(driver.color, 0.08),
         pointBackgroundColor: driver.color,
@@ -547,32 +993,68 @@
         tension: 0.25,
         fill: false,
         spanGaps: false,
-        hidden: Boolean(hidden[driver.key]),
+        hidden: trendIsHidden(driver.key),
       };
     });
 
     var options = baseOptions();
     options.interaction = { mode: 'index', axis: 'x', intersect: false };
     options.plugins.legend = { display: false };
+    function averageText(rawValue) {
+      var value = trendNumberFormat.format(rawValue);
+      var amount = percent ? value + '% ' + noun : value + ' ' + noun;
+      // Both modes divide by the number of starts inside the window.
+      return 'Average ' + amount + ' in a ' + requested + '-' + unit + ' window';
+    }
+    // Chart.js still paints its own canvas tooltip whenever the tooltip has
+    // non-zero opacity, even when an external handler is configured. Disable
+    // the native drawing so only our HTML tooltip appears; the external
+    // callback is still invoked by the plugin.
+    options.plugins.tooltip.enabled = false;
     options.plugins.tooltip.callbacks = {
       title: function (items) {
-        return items.length ? items[0].label + ' season' : '';
+        if (!items.length) { return ''; }
+        var raw = items[0].raw || {};
+        var label = raw.label || '';
+        var match = /^(\d{4})\s+R(\d+)$/.exec(label);
+        if (match) {
+          return match[1] + ' season · R' + match[2];
+        }
+        if (label) {
+          return label + ' season';
+        }
+        var year = items[0].parsed ? Math.floor(items[0].parsed.x) : '';
+        return year + ' season';
       },
       label: function (context) {
-        var value = trendNumberFormat.format(context.parsed.y);
-        var amount = percent ? value + '% ' + noun : value + ' ' + noun;
-        return ' Average ' + amount + ' across previous ' +
-          requested + (requested === 1 ? ' race' : ' races');
+        return ' ' + averageText(context.parsed.y);
       },
+    };
+    options.plugins.tooltip.external = function (context) {
+      renderTrendTooltip(context, averageText);
     };
     var yTicks = { color: '#646d82' };
     if (percent) {
       yTicks.callback = function (value) { return value + '%'; };
     }
+    var axisStep = trendAxisStep(fromYear, toYear);
     options.scales = {
       x: {
+        type: 'linear',
+        min: fromYear,
+        max: toYear + 1,
         grid: { color: 'rgba(255, 255, 255, 0.04)' },
-        ticks: { color: '#646d82', maxTicksLimit: 12 },
+        ticks: {
+          color: '#646d82',
+          stepSize: axisStep,
+          callback: function (value) {
+            // Only label whole years inside the span; intermediate samples
+            // share the season and the padded max should stay unlabelled.
+            var year = Math.round(value);
+            if (year < fromYear || year > toYear) { return ''; }
+            return Math.abs(value - year) < 1e-6 ? String(year) : '';
+          },
+        },
         border: { display: false },
       },
       y: {
@@ -593,13 +1075,13 @@
 
     new Chart(canvas, {
       type: 'line',
-      data: { labels: data.labels, datasets: datasets },
+      data: { datasets: datasets },
       options: options,
     });
 
     if (chipsId) {
       renderTrendChips(chipsId, drivers, function () {
-        renderTrendLine(canvasId, data, windowSize, chipsId);
+        renderTrendLine(canvasId, data, windowSize, chipsId, unit, labelRange);
       });
     }
   }
@@ -764,6 +1246,10 @@
     statBar: renderStatBar,
     cumulativeLine: renderCumulativeLine,
     trendLine: renderTrendLine,
+    trendSpan: trendActiveSpan,
+    trendIsHidden: trendIsHidden,
+    trendShow: trendShowKey,
+    trendClear: trendClearKey,
     seasonCombo: renderSeasonCombo,
   };
 })();
