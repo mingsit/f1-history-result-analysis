@@ -154,16 +154,21 @@ class Command(BaseCommand):
         return response.content.decode('utf-8')
 
     def rewrite_links(self, html):
-        """Point root-absolute links at the Pages project path."""
-        html = re.sub(
-            r'href="(/standings/)\?year=(\d{4})"',
-            lambda match: f'href="{self.base}/standings/{match.group(2)}/"',
-            html,
-        )
-        if self.base:
-            for attribute in ('href', 'src', 'action'):
-                html = html.replace(f'{attribute}="/', f'{attribute}="{self.base}/')
-        return html
+        """Point root-absolute URLs at the Pages project path exactly once.
+
+        Both the base prefix and the standings year-folder conversion happen in
+        one pass so a rewritten standings link is not prefixed a second time.
+        """
+        standings_year = re.compile(r'^/standings/\?year=(\d{4})$')
+
+        def prefix(match):
+            attribute, path = match.group(1), match.group(2)
+            year = standings_year.match(path)
+            if year:
+                path = f'/standings/{year.group(1)}/'
+            return f'{attribute}="{self.base}{path}"'
+
+        return re.sub(r'\b(href|src|action)="(/[^"]*)"', prefix, html)
 
     def inject_app(self, html, page):
         if 'data-f1-static' in html:
