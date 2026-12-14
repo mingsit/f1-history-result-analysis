@@ -45,7 +45,7 @@
   <div class="network-toolbar">
     <button type="button" class="btn ghost" id="network-reset" {% if not driver %}disabled{% endif %}>Reset</button>
     <button type="button" class="btn ghost" id="network-clear-all" {% if not driver and not query %}disabled{% endif %}>Clear All</button>
-    <span class="network-hint">Reset restores the selected driver's starting graph and fits the view. Clear All removes the driver filter and the entire graph. Drag a node to move it, drag the background to pan, use Ctrl + / Ctrl − (or Ctrl + scroll) to zoom and Ctrl 0 to fit. Double-click a driver to add all of their teammates.</span>
+    <span class="network-hint">Double-click a driver to expand their teammates.</span>
   </div>
 
   <div class="network-canvas-wrap">
