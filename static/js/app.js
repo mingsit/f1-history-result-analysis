@@ -1359,7 +1359,12 @@
   var WIDTH = 1200;
   var HEIGHT = 720;
   var PADDING = 60;
+  var MIN_ZOOM = 0.5;
+  var MAX_ZOOM = 10;
   var state = null;
+  var view = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+  var suppressDoubleClick = false;
+  var viewportKeysBound = false;
 
   function byId(id) {
     return document.getElementById(id);
@@ -1377,10 +1382,232 @@
     return element;
   }
 
+  function svgElement() {
+    return byId('network-graph');
+  }
+
+  function applyView() {
+    var svg = svgElement();
+    if (!svg) {
+      return;
+    }
+    svg.setAttribute('viewBox', view.x.toFixed(2) + ' ' + view.y.toFixed(2) +
+      ' ' + view.w.toFixed(2) + ' ' + view.h.toFixed(2));
+  }
+
+  function fitView() {
+    view = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+    applyView();
+  }
+
+  function svgPoint(event) {
+    var svg = svgElement();
+    if (!svg || !svg.createSVGPoint || !svg.getScreenCTM) {
+      return null;
+    }
+    var point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    var matrix = svg.getScreenCTM();
+    if (!matrix) {
+      return null;
+    }
+    return point.matrixTransform(matrix.inverse());
+  }
+
+  function zoomAt(factor, clientX, clientY) {
+    var svg = svgElement();
+    if (!svg || !state) {
+      return;
+    }
+    var current = WIDTH / view.w;
+    var target = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current * factor));
+    if (Math.abs(target - current) < 0.0001) {
+      return;
+    }
+    var anchor = null;
+    if (typeof clientX === 'number' && typeof clientY === 'number') {
+      anchor = svgPoint({ clientX: clientX, clientY: clientY });
+    }
+    if (!anchor) {
+      anchor = { x: view.x + view.w / 2, y: view.y + view.h / 2 };
+    }
+    var ratio = current / target;
+    view.x = anchor.x - (anchor.x - view.x) * ratio;
+    view.y = anchor.y - (anchor.y - view.y) * ratio;
+    view.w = WIDTH / target;
+    view.h = HEIGHT / target;
+    applyView();
+  }
+
+  function syncZoomButtons(disabled) {
+    ['network-zoom-in', 'network-zoom-out', 'network-zoom-fit'].forEach(function (id) {
+      var button = byId(id);
+      if (button) {
+        button.disabled = disabled;
+      }
+    });
+  }
+
+  function onWheel(event) {
+    if (!state || !event.ctrlKey) {
+      return;
+    }
+    event.preventDefault();
+    var factor = Math.exp(-event.deltaY * 0.0025);
+    zoomAt(Math.min(1.6, Math.max(0.6, factor)), event.clientX, event.clientY);
+  }
+
+  function isEditable(target) {
+    if (!target || !target.tagName) {
+      return false;
+    }
+    var tag = target.tagName.toLowerCase();
+    return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
+  }
+
+  function onKeyDown(event) {
+    if (!state || !event.ctrlKey || event.altKey || event.metaKey || isEditable(event.target)) {
+      return;
+    }
+    var key = event.key;
+    var code = event.code;
+    if (key === '=' || key === '+' || code === 'NumpadAdd') {
+      event.preventDefault();
+      zoomAt(1.25);
+    } else if (key === '-' || key === '_' || code === 'NumpadSubtract') {
+      event.preventDefault();
+      zoomAt(1 / 1.25);
+    } else if (key === '0' || code === 'Numpad0') {
+      event.preventDefault();
+      fitView();
+    }
+  }
+
+  function startPan(event) {
+    var svg = svgElement();
+    if (!svg || !state || (event.pointerType === 'mouse' && event.button !== 0)) {
+      return;
+    }
+    event.preventDefault();
+    hideTooltip();
+    var startView = { x: view.x, y: view.y };
+    var startClient = { x: event.clientX, y: event.clientY };
+    var rect = svg.getBoundingClientRect();
+    var scale = Math.min(rect.width / view.w, rect.height / view.h) || 1;
+    svg.classList.add('is-panning');
+
+    function move(moveEvent) {
+      view.x = startView.x - (moveEvent.clientX - startClient.x) / scale;
+      view.y = startView.y - (moveEvent.clientY - startClient.y) / scale;
+      applyView();
+    }
+
+    function stop() {
+      svg.classList.remove('is-panning');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    }
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  function updateEdgesFor(key) {
+    if (!state) {
+      return;
+    }
+    (state.edgeElementsByNode[key] || []).forEach(function (record) {
+      var left = state.positions[record.edge.a];
+      var right = state.positions[record.edge.b];
+      if (!left || !right) {
+        return;
+      }
+      record.line.setAttribute('x1', left.x.toFixed(2));
+      record.line.setAttribute('y1', left.y.toFixed(2));
+      record.line.setAttribute('x2', right.x.toFixed(2));
+      record.line.setAttribute('y2', right.y.toFixed(2));
+    });
+  }
+
+  function startNodeDrag(event, key, group) {
+    if (!state || !state.positions[key] ||
+        (event.pointerType === 'mouse' && event.button !== 0)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    hideTooltip();
+    suppressDoubleClick = false;
+    var anchor = svgPoint(event);
+    if (!anchor) {
+      return;
+    }
+    var start = { x: state.positions[key].x, y: state.positions[key].y };
+    group.classList.add('is-dragging');
+    try { group.setPointerCapture(event.pointerId); } catch (error) { /* older browsers */ }
+
+    function move(moveEvent) {
+      var point = svgPoint(moveEvent);
+      if (!point) {
+        return;
+      }
+      var deltaX = point.x - anchor.x;
+      var deltaY = point.y - anchor.y;
+      if (Math.abs(deltaX) + Math.abs(deltaY) > 3) {
+        suppressDoubleClick = true;
+      }
+      state.positions[key].x = start.x + deltaX;
+      state.positions[key].y = start.y + deltaY;
+      state.pinned[key] = true;
+      group.setAttribute('transform', 'translate(' +
+        state.positions[key].x.toFixed(2) + ',' + state.positions[key].y.toFixed(2) + ')');
+      updateEdgesFor(key);
+    }
+
+    function stop() {
+      group.classList.remove('is-dragging');
+      try { group.releasePointerCapture(event.pointerId); } catch (error) { /* older browsers */ }
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    }
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  function bindViewport() {
+    var svg = svgElement();
+    if (!svg) {
+      return;
+    }
+    if (!svg.dataset.viewportBound) {
+      svg.dataset.viewportBound = '1';
+      svg.addEventListener('wheel', onWheel, { passive: false });
+      svg.addEventListener('pointerdown', startPan);
+    }
+    if (!viewportKeysBound) {
+      viewportKeysBound = true;
+      document.addEventListener('keydown', onKeyDown);
+    }
+    var zoomIn = byId('network-zoom-in');
+    if (zoomIn) { zoomIn.onclick = function () { zoomAt(1.25); }; }
+    var zoomOut = byId('network-zoom-out');
+    if (zoomOut) { zoomOut.onclick = function () { zoomAt(1 / 1.25); }; }
+    var zoomFit = byId('network-zoom-fit');
+    if (zoomFit) { zoomFit.onclick = fitView; }
+  }
+
   function renderEmpty(svg) {
     while (svg.firstChild) {
       svg.removeChild(svg.firstChild);
     }
+    fitView();
+    syncZoomButtons(true);
     var empty = byId('network-empty');
     if (empty) { empty.hidden = false; }
     var tooltip = byId('network-tooltip');
@@ -1483,6 +1710,9 @@
       });
 
       keys.forEach(function (key) {
+        if (state.pinned && state.pinned[key]) {
+          return;
+        }
         var position = state.positions[key];
         dx[key] += (WIDTH / 2 - position.x) * 0.002;
         dy[key] += (HEIGHT / 2 - position.y) * 0.002;
@@ -1565,6 +1795,8 @@
     while (svg.firstChild) {
       svg.removeChild(svg.firstChild);
     }
+    applyView();
+    state.edgeElementsByNode = {};
     var edgeGroup = create('g', { class: 'network-edges' });
     var nodeGroup = create('g', { class: 'network-nodes' });
     svg.appendChild(edgeGroup);
@@ -1601,6 +1833,10 @@
       );
       line.appendChild(label);
       edgeGroup.appendChild(line);
+      if (!state.edgeElementsByNode[edge.a]) { state.edgeElementsByNode[edge.a] = []; }
+      if (!state.edgeElementsByNode[edge.b]) { state.edgeElementsByNode[edge.b] = []; }
+      state.edgeElementsByNode[edge.a].push({ line: line, edge: edge });
+      state.edgeElementsByNode[edge.b].push({ line: line, edge: edge });
     });
 
     keys.forEach(function (key) {
@@ -1639,8 +1875,15 @@
         showTooltip(event, node);
       });
       group.addEventListener('mouseleave', hideTooltip);
+      group.addEventListener('pointerdown', function (event) {
+        startNodeDrag(event, key, group);
+      });
       group.addEventListener('dblclick', function (event) {
         event.preventDefault();
+        if (suppressDoubleClick) {
+          suppressDoubleClick = false;
+          return;
+        }
         expand(key);
       });
 
@@ -1665,6 +1908,7 @@
     if (reset) { reset.disabled = false; }
     var clear = byId('network-clear-all');
     if (clear) { clear.disabled = false; }
+    syncZoomButtons(false);
   }
 
   function expand(key) {
@@ -1699,8 +1943,10 @@
     }
     state.visible = {};
     state.added = {};
+    state.pinned = {};
     state.initialKeys.forEach(function (key) { state.visible[key] = true; });
     state.positions = {};
+    fitView();
     layout();
     render();
   }
@@ -1729,6 +1975,7 @@
     if (!svg) {
       return;
     }
+    bindViewport();
 
     var data = dataOverride || null;
     if (data && dataElement) {
@@ -1788,9 +2035,11 @@
       edges: edges,
       selected: selected,
       added: {},
+      pinned: {},
       visible: visible,
       initialKeys: initialKeys,
-      positions: {}
+      positions: {},
+      edgeElementsByNode: {}
     };
 
     var resetButton = byId('network-reset');
@@ -1801,6 +2050,7 @@
     if (clearButton) {
       clearButton.onclick = clearEverything;
     }
+    fitView();
     layout();
     render();
   }

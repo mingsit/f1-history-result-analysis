@@ -45,11 +45,16 @@
   <div class="network-toolbar">
     <button type="button" class="btn ghost" id="network-reset" {% if not driver %}disabled{% endif %}>Reset</button>
     <button type="button" class="btn ghost" id="network-clear-all" {% if not driver and not query %}disabled{% endif %}>Clear All</button>
-    <span class="network-hint">Reset restores the selected driver's starting graph. Clear All removes the driver filter and the entire graph. Double-click a driver to add all of their teammates.</span>
+    <span class="network-hint">Reset restores the selected driver's starting graph and fits the view. Clear All removes the driver filter and the entire graph. Drag a node to move it, drag the background to pan, use Ctrl + / Ctrl − (or Ctrl + scroll) to zoom and Ctrl 0 to fit. Double-click a driver to add all of their teammates.</span>
   </div>
 
   <div class="network-canvas-wrap">
     <svg id="network-graph" viewBox="0 0 1200 720" role="img" aria-label="Driver network graph"></svg>
+    <div class="network-zoom-controls" role="group" aria-label="Graph zoom controls">
+      <button type="button" id="network-zoom-out" aria-label="Zoom out" title="Zoom out (Ctrl −)">−</button>
+      <button type="button" id="network-zoom-fit" title="Fit graph (Ctrl 0)">Fit</button>
+      <button type="button" id="network-zoom-in" aria-label="Zoom in" title="Zoom in (Ctrl +)">+</button>
+    </div>
     <div class="network-empty" id="network-empty" {% if driver %}hidden{% endif %}>Choose a driver above to build their network.</div>
     <div class="network-tooltip" id="network-tooltip" hidden></div>
   </div>
