@@ -1237,18 +1237,41 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
   font-weight: 700;
 }
 
-.heatmap-table td:hover { outline: 1px solid rgba(255, 255, 255, 0.5); }
+.heatmap-table td.clickable { cursor: pointer; }
 
-.heat-corner {
-  position: relative;
-  min-width: 66px;
-  background:
-    linear-gradient(to top right, transparent 49.3%, var(--border) 50%, transparent 50.7%);
+.heatmap-table td.clickable:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 1px;
 }
 
-.heat-corner span { position: absolute; color: var(--muted-2); font-size: 9px; }
-.heat-corner span:first-child { left: 2px; bottom: 2px; }
-.heat-corner span:last-child { right: 2px; top: 2px; }
+.heatmap-table td:hover { outline: 1px solid rgba(255, 255, 255, 0.5); }
+
+.heat-corner { min-width: 0; background: none; }
+.heat-row-head { min-width: 0; padding: 0; background: none; }
+
+.heatmap-table th.heat-axis-x {
+  padding: 0 2px 2px;
+  color: var(--muted-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.heatmap-table th.heat-axis-y {
+  width: 1em;
+  padding: 0;
+  color: var(--muted-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+  transform: rotate(180deg);
+  vertical-align: middle;
+  writing-mode: vertical-rl;
+}
 
 .heatmap-legend {
   display: flex;

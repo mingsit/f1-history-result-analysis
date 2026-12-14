@@ -1723,3 +1723,65 @@
     initNetwork();
   }
 })();
+
+/* Heatmap cells open the matching Results query in a new tab. */
+(function () {
+  function resultsUrlForCell(cell) {
+    var form = document.getElementById('heatmap-form');
+    var params = new URLSearchParams();
+    if (form) {
+      new FormData(form).forEach(function (value, key) {
+        if (value !== null && value !== '') {
+          params.append(key, value);
+        }
+      });
+    }
+    var grid = cell.getAttribute('data-heat-grid') || '';
+    var finish = cell.getAttribute('data-heat-finish') || '';
+    params.delete('grid');
+    params.delete('grid_bucket');
+    params.delete('position');
+    params.delete('page');
+    if (grid === '21+') {
+      params.set('grid_bucket', '21+');
+    } else if (grid) {
+      params.set('grid', grid);
+    }
+    if (finish === '21+') {
+      params.set('position', '21+');
+    } else if (finish) {
+      params.set('position', finish);
+    }
+    var query = params.toString();
+    var base = (window.F1_BASE || '').replace(/\/+$/, '');
+    return base + '/results/' + (query ? '?' + query : '');
+  }
+
+  function openCell(cell) {
+    if (!cell || cell.getAttribute('data-heat-count') === '0') {
+      return;
+    }
+    window.open(resultsUrlForCell(cell), '_blank', 'noopener');
+  }
+
+  document.addEventListener('click', function (event) {
+    var cell = event.target.closest('[data-heat-grid]');
+    if (!cell) {
+      return;
+    }
+    event.preventDefault();
+    openCell(cell);
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+      return;
+    }
+    var cell = event.target.closest('[data-heat-grid]');
+    if (!cell) {
+      return;
+    }
+    event.preventDefault();
+    openCell(cell);
+  });
+})();

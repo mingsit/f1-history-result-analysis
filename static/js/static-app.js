@@ -12,6 +12,7 @@
   var cache = {};
   var RESULT_PAGE_SIZE = 60;
   var DRIVER_PAGE_SIZE = 80;
+  var HEATMAP_LIMIT = 20;
   var POINT_SYSTEM = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
   var FALLBACK_COLORS = [
     '#e10600', '#00d2be', '#ff8700', '#1e41ff', '#ffd166', '#2ecc71',
@@ -377,15 +378,27 @@
   var RESULT_FINISHES = { win: true, podium: true, points: true };
   var RESULT_MARGINS = { lt: true, gt: true };
 
+  function cleanPosition(value) {
+    var text = String(value || '').trim();
+    if (text === '21+' || text === '21plus') {
+      return '21+';
+    }
+    return positiveInt(text);
+  }
+
   function cleanResults(state) {
     var next = {
       q: String(state.q || '').trim(),
       year: positiveInt(state.year),
+      year_from: positiveInt(state.year_from),
+      year_to: positiveInt(state.year_to),
       round: positiveInt(state.round),
       finish: RESULT_FINISHES[state.finish] ? state.finish : '',
       team: String(state.team || '').trim(),
       race: String(state.race || '').trim(),
       grid: positiveInt(state.grid),
+      grid_bucket: String(state.grid_bucket || '').trim() === '21+' ? '21+' : '',
+      position: cleanPosition(state.position),
       margin_op: RESULT_MARGINS[state.margin_op] ? state.margin_op : '',
       margin_value: '',
       driver: String(state.driver || '').trim(),
@@ -412,11 +425,15 @@
     return cleanResults({
       q: paramString(params, 'q'),
       year: paramString(params, 'year'),
+      year_from: paramString(params, 'year_from'),
+      year_to: paramString(params, 'year_to'),
       round: paramString(params, 'round'),
       finish: paramString(params, 'finish'),
       team: paramString(params, 'team'),
       race: paramString(params, 'race'),
       grid: paramString(params, 'grid'),
+      grid_bucket: paramString(params, 'grid_bucket'),
+      position: paramString(params, 'position'),
       margin_op: paramString(params, 'margin_op'),
       margin_value: paramString(params, 'margin_value'),
       driver: paramString(params, 'driver'),
@@ -433,16 +450,24 @@
     return cleanResults({
       q: value('q'),
       year: value('year'),
+      year_from: value('year_from'),
+      year_to: value('year_to'),
       round: value('round'),
       finish: value('finish'),
       team: value('team'),
       race: value('race'),
       grid: value('grid'),
+      grid_bucket: value('grid_bucket'),
+      position: value('position'),
       margin_op: value('margin_op'),
       margin_value: value('margin_value'),
       driver: value('driver'),
       page: 1
     });
+  }
+
+  function inPlusBucket(value) {
+    return value === null || value === undefined || value < 1 || value > HEATMAP_LIMIT;
   }
 
   function filterResults(rows, state, meta) {
@@ -458,12 +483,25 @@
       });
     }
     var year = state.year ? parseInt(state.year, 10) : null;
+    var yearFrom = state.year_from ? parseInt(state.year_from, 10) : null;
+    var yearTo = state.year_to ? parseInt(state.year_to, 10) : null;
     var round = state.round ? parseInt(state.round, 10) : null;
     var grid = state.grid ? parseInt(state.grid, 10) : null;
+    var gridBucket = state.grid_bucket === '21+';
+    var position = state.position && state.position !== '21+'
+      ? parseInt(state.position, 10)
+      : null;
+    var positionBucket = state.position === '21+';
     var margin = state.margin_value !== '' ? parseFloat(state.margin_value) : null;
 
     return rows.filter(function (row) {
       if (year !== null && row.year !== year) {
+        return false;
+      }
+      if (yearFrom !== null && row.year < yearFrom) {
+        return false;
+      }
+      if (yearTo !== null && row.year > yearTo) {
         return false;
       }
       if (round !== null && row.round !== round) {
@@ -482,6 +520,15 @@
         return false;
       }
       if (grid !== null && row.grid_position !== grid) {
+        return false;
+      }
+      if (gridBucket && !inPlusBucket(row.grid_position)) {
+        return false;
+      }
+      if (position !== null && row.position !== position) {
+        return false;
+      }
+      if (positionBucket && !inPlusBucket(row.position)) {
         return false;
       }
       if (state.finish === 'win' && row.position !== 1) {
@@ -581,18 +628,28 @@
 
     var form = byId('results-form');
     if (form) {
-      var hidden = form.querySelector('input[name="driver"]');
-      if (state.driver) {
-        if (!hidden) {
-          hidden = document.createElement('input');
-          hidden.type = 'hidden';
-          hidden.name = 'driver';
-          form.appendChild(hidden);
+      var hiddenValues = {
+        driver: state.driver,
+        year_from: state.year_from,
+        year_to: state.year_to,
+        grid_bucket: state.grid_bucket,
+        position: state.position
+      };
+      Object.keys(hiddenValues).forEach(function (name) {
+        var value = hiddenValues[name];
+        var hidden = form.querySelector('input[type="hidden"][name="' + name + '"]');
+        if (value) {
+          if (!hidden) {
+            hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.name = name;
+            form.appendChild(hidden);
+          }
+          hidden.value = value;
+        } else if (hidden) {
+          hidden.parentNode.removeChild(hidden);
         }
-        hidden.value = state.driver;
-      } else if (hidden) {
-        hidden.parentNode.removeChild(hidden);
-      }
+      });
     }
 
     var marginField = byId('margin-value-field');
@@ -604,20 +661,38 @@
 
     var advanced = document.querySelector('.advanced-filter');
     if (advanced) {
-      advanced.open = Boolean(state.team || state.margin_op || state.grid || state.race);
+      advanced.open = Boolean(state.team || state.margin_op || state.grid || state.grid_bucket || state.race);
     }
 
     var hint = byId('results-driver-hint');
     if (hint) {
+      var hints = [];
       if (state.driver && meta) {
         var name = (meta.driver_lookup && meta.driver_lookup[state.driver]) || state.driver;
-        hint.innerHTML = (
+        hints.push(
           '<p class="hint">Filtered to <strong>' + esc(name) + '</strong>. ' +
           '<a class="accent" href="' + esc(base + '/results/') + '">Clear driver filter</a></p>'
         );
-      } else {
-        hint.innerHTML = '';
       }
+      if (state.position) {
+        var gridLabel = state.grid_bucket ? '21+' : (state.grid || '—');
+        var finishLabel = state.position === '21+' ? '21+' : state.position;
+        var seasons = state.year_from || state.year_to
+          ? ' · seasons ' + (state.year_from || meta.min_year) + '–' + (state.year_to || meta.max_year)
+          : '';
+        var clearState = {};
+        Object.keys(state).forEach(function (key) { clearState[key] = state[key]; });
+        clearState.grid = '';
+        clearState.grid_bucket = '';
+        clearState.position = '';
+        clearState.page = 1;
+        var clearQuery = queryFor(clearState, 1);
+        hints.push(
+          '<p class="hint">Heatmap cell: grid ' + esc(gridLabel) + ' · finish ' + esc(finishLabel) + esc(seasons) + '. ' +
+          '<a class="accent" href="' + esc(base + '/results/' + (clearQuery ? '?' + clearQuery : '')) + '">Clear cell filter</a></p>'
+        );
+      }
+      hint.innerHTML = hints.join('');
     }
   }
 
@@ -1594,14 +1669,17 @@
   }
 
   /* --------------------------------------------------------------- heatmap */
-  var HEATMAP_LIMIT = 20;
 
   function cleanHeatmap(state) {
     var next = cleanResults(state);
     // The heatmap uses the Results filters minus the round (an axis is not a
     // filter here) and minus the grid filter (shown on the x-axis instead).
+    // A season range replaces the single-season select.
     next.round = '';
     next.grid = '';
+    next.year = '';
+    next.year_from = positiveInt(state.year_from);
+    next.year_to = positiveInt(state.year_to);
     next.page = 1;
     return next;
   }
@@ -1610,7 +1688,8 @@
     var params = new URLSearchParams(window.location.search);
     return cleanHeatmap({
       q: paramString(params, 'q'),
-      year: paramString(params, 'year'),
+      year_from: paramString(params, 'year_from'),
+      year_to: paramString(params, 'year_to'),
       finish: paramString(params, 'finish'),
       team: paramString(params, 'team'),
       race: paramString(params, 'race'),
@@ -1628,7 +1707,8 @@
     }
     return cleanHeatmap({
       q: value('q'),
-      year: value('year'),
+      year_from: value('year_from'),
+      year_to: value('year_to'),
       finish: value('finish'),
       team: value('team'),
       race: value('race'),
@@ -1640,14 +1720,14 @@
 
   function heatmapGridLabel(value) {
     if (value === null || value === undefined || value < 1) {
-      return '—';
+      return '21+';
     }
     return value > HEATMAP_LIMIT ? '21+' : String(value);
   }
 
   function heatmapFinishLabel(value) {
     if (value === null || value === undefined || value < 1) {
-      return 'DNF';
+      return '21+';
     }
     return value > HEATMAP_LIMIT ? '21+' : String(value);
   }
@@ -1660,8 +1740,8 @@
       gridLabels.push(String(index));
       finishLabels.push(String(index));
     }
-    gridLabels.push('21+', '—');
-    finishLabels.push('21+', 'DNF');
+    gridLabels.push('21+');
+    finishLabels.push('21+');
 
     var gridIndex = Object.create(null);
     var finishIndex = Object.create(null);
@@ -1693,9 +1773,10 @@
       rows: finishLabels.map(function (label, rowIndex) {
         return {
           label: label,
-          cells: counts[rowIndex].map(function (value) {
+          cells: counts[rowIndex].map(function (value, colIndex) {
             return {
               count: value,
+              grid: gridLabels[colIndex],
               alpha: value && maximum
                 ? Math.round((0.12 + 0.74 * (value / maximum)) * 1000) / 1000
                 : 0,
@@ -1713,21 +1794,33 @@
     if (!matrix.total) {
       return '<div class="no-data">No classifications match these filters.</div>';
     }
-    var head = '<tr><th class="heat-corner" scope="col"><span>Finish</span><span>Grid</span></th>' +
+    var head = '<tr>' +
+      '<th class="heat-corner" rowspan="2" scope="col"></th>' +
+      '<th class="heat-row-head" rowspan="2" scope="col"></th>' +
+      '<th class="heat-axis-x" colspan="' + matrix.grid_labels.length + '">Grid</th>' +
+      '</tr><tr>' +
       matrix.grid_labels.map(function (label) {
         return '<th scope="col">' + esc(label) + '</th>';
       }).join('') + '</tr>';
-    var body = matrix.rows.map(function (row) {
+    var body = matrix.rows.map(function (row, rowIndex) {
       var cells = row.cells.map(function (cell) {
-        var classes = 'heat-cell' + (cell.count ? ' filled' : '');
+        var classes = 'heat-cell' + (cell.count ? ' filled clickable' : '');
         var style = cell.count ? ' style="--heat: ' + cell.alpha + '"' : '';
         var title = cell.count
           ? ' title="' + esc(cell.count + ' entries · ' + cell.pct + '% of filtered results') + '"'
           : '';
-        return '<td class="' + classes + '"' + style + title + '>' +
+        var link = cell.count
+          ? ' data-heat-grid="' + esc(cell.grid) +
+            '" data-heat-finish="' + esc(row.label) +
+            '" data-heat-count="' + cell.count + '" tabindex="0"'
+          : '';
+        return '<td class="' + classes + '"' + link + style + title + '>' +
           (cell.count ? cell.count : '') + '</td>';
       }).join('');
-      return '<tr><th scope="row">' + esc(row.label) + '</th>' + cells + '</tr>';
+      var axis = rowIndex === 0
+        ? '<th class="heat-axis-y" rowspan="' + matrix.rows.length + '">Finish</th>'
+        : '';
+      return '<tr>' + axis + '<th scope="row">' + esc(row.label) + '</th>' + cells + '</tr>';
     }).join('');
     return (
       '<div class="heatmap-wrap"><table class="heatmap-table">' +
@@ -1739,7 +1832,8 @@
   function syncHeatmapForm(state, meta) {
     var mapping = {
       'heat-q': state.q,
-      'heat-year': state.year,
+      'heat-year-from': state.year_from,
+      'heat-year-to': state.year_to,
       'heat-finish': state.finish,
       'heat-race': state.race,
       'heat-team': state.team,

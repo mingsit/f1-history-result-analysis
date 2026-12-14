@@ -1,7 +1,8 @@
 from django.core.paginator import Paginator
-from django.db.models import F
+from django.db.models import F, Q
 from django.http import Http404
 from django.shortcuts import render
+from django.urls import reverse
 
 from . import stats
 from .models import RaceResult
@@ -302,18 +303,38 @@ def charts_rolling_average(request):
     return render(request, 'results/charts_rolling_average.html', context)
 
 
-def _filtered_results(request, include_round=True, include_grid=True):
+def _filtered_results(
+    request, include_round=True, include_grid=True, year_range=False
+):
     """Apply the Results filter form to ``RaceResult``.
 
     The heatmap reuses this with ``include_round`` and ``include_grid`` off:
     the round is no longer a filter, and the grid position becomes an axis
-    rather than a filter.
+    rather than a filter. It also asks for ``year_range`` so a season span
+    replaces the single-season select.
     """
     qs = RaceResult.objects.all()
 
-    year = _as_int(request.GET.get('year'))
+    year = None
+    year_from = None
+    year_to = None
+    if year_range:
+        year_from = _as_int(request.GET.get('year_from'))
+        year_to = _as_int(request.GET.get('year_to'))
+    else:
+        year = _as_int(request.GET.get('year'))
+        year_from = _as_int(request.GET.get('year_from'))
+        year_to = _as_int(request.GET.get('year_to'))
+    if year_from is not None and year_from < 1:
+        year_from = None
+    if year_to is not None and year_to < 1:
+        year_to = None
     if year:
         qs = qs.filter(year=year)
+    if year_from:
+        qs = qs.filter(year__gte=year_from)
+    if year_to:
+        qs = qs.filter(year__lte=year_to)
 
     round_number = None
     if include_round:
@@ -358,12 +379,36 @@ def _filtered_results(request, include_round=True, include_grid=True):
         qs = qs.filter(race_name__in=matched_races)
 
     grid = None
+    grid_bucket = ''
     if include_grid:
         grid = _as_int(request.GET.get('grid'))
         if grid is not None and grid < 1:
             grid = None
         if grid is not None:
             qs = qs.filter(grid_position=grid)
+        if (request.GET.get('grid_bucket') or '').strip() in ('21+', '21plus'):
+            grid_bucket = '21+'
+            qs = qs.filter(
+                Q(grid_position__gte=stats.HEATMAP_POSITION_LIMIT + 1)
+                | Q(grid_position__lt=1)
+                | Q(grid_position__isnull=True)
+            )
+
+    position = (request.GET.get('position') or '').strip()
+    if position in ('21+', '21plus'):
+        position = '21+'
+        qs = qs.filter(
+            Q(position__gte=stats.HEATMAP_POSITION_LIMIT + 1)
+            | Q(position__lt=1)
+            | Q(position__isnull=True)
+        )
+    else:
+        exact_position = _as_int(position)
+        if exact_position is not None and exact_position > 0:
+            position = exact_position
+            qs = qs.filter(position=exact_position)
+        else:
+            position = ''
 
     finish = request.GET.get('finish') or ''
     if finish == 'win':
@@ -386,6 +431,8 @@ def _filtered_results(request, include_round=True, include_grid=True):
 
     return qs, {
         'year': year,
+        'year_from': year_from,
+        'year_to': year_to,
         'round': round_number,
         'team': team,
         'driver': driver,
@@ -393,6 +440,8 @@ def _filtered_results(request, include_round=True, include_grid=True):
         'query': query,
         'race': race,
         'grid': grid,
+        'grid_bucket': grid_bucket,
+        'position': position,
         'finish': finish,
         'margin_op': margin_op,
         'margin_value': margin_value,
@@ -403,6 +452,14 @@ def _filtered_results(request, include_round=True, include_grid=True):
 def results_list(request):
     qs, filters = _filtered_results(request)
 
+    clear_cell_url = ''
+    if filters['position']:
+        params = request.GET.copy()
+        for key in ('position', 'grid', 'grid_bucket', 'page'):
+            params.pop(key, None)
+        query = params.urlencode()
+        clear_cell_url = reverse('results') + (f'?{query}' if query else '')
+
     qs = qs.order_by(
         '-year', '-round', F('position').asc(nulls_last=True), 'classified_position', 'driver_name'
     )
@@ -410,6 +467,7 @@ def results_list(request):
     paginator = Paginator(qs, PAGE_SIZE)
     page_obj = paginator.get_page(request.GET.get('page'))
 
+    summary = stats.dataset_summary()
     team_items = stats.entity_directory(group_by='team')
     teams = sorted(
         ({'id': item['key'], 'name': item['name']} for item in team_items),
@@ -429,11 +487,14 @@ def results_list(request):
         'page_obj': page_obj,
         'total_results': paginator.count,
         'years': stats.available_years(),
+        'min_year': summary['min_year'],
+        'max_year': summary['max_year'],
         'teams': teams,
         'driver_names': driver_names,
         'team_name': team_name,
         'querystring': _query_string(request),
         'query_params': _query_params(request),
+        'clear_cell_url': clear_cell_url,
         **filters,
     }
     return render(request, 'results/results.html', context)
@@ -446,7 +507,7 @@ def charts_heatmap(request):
         return render(request, 'results/empty.html', _empty_context())
 
     qs, filters = _filtered_results(
-        request, include_round=False, include_grid=False
+        request, include_round=False, include_grid=False, year_range=True
     )
     heatmap = stats.heatmap_counts(
         qs.values('grid_position', 'position')
@@ -467,7 +528,7 @@ def charts_heatmap(request):
         'summary': summary,
         'heatmap': heatmap,
         'total_results': heatmap['total'],
-        'years': stats.available_years(),
+        'years': sorted(stats.available_years()),
         'teams': teams,
         'driver_names': sorted(
             {item['name'] for item in stats.entity_directory(group_by='driver')}

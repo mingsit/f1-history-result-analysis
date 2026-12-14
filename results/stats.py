@@ -728,14 +728,14 @@ def heatmap_counts(rows):
 
     ``rows`` is any iterable of mappings with ``grid_position`` and
     ``position`` keys. The first 20 grid slots and classifications keep their
-    own cell; everything beyond is grouped into ``21+``, unclassified entries
-    form the ``DNF`` row, and missing grid slots are grouped in the ``—``
-    column.
+    own cell; everything else is grouped into ``21+``. That group also holds
+    entries without a grid slot (did not qualify) and entries without a
+    classification (did not finish).
     """
     grid_labels = [str(value) for value in range(1, HEATMAP_POSITION_LIMIT + 1)]
-    grid_labels.extend(['21+', '—'])
+    grid_labels.append('21+')
     finish_labels = [str(value) for value in range(1, HEATMAP_POSITION_LIMIT + 1)]
-    finish_labels.extend(['21+', 'DNF'])
+    finish_labels.append('21+')
 
     grid_index = {label: index for index, label in enumerate(grid_labels)}
     finish_index = {label: index for index, label in enumerate(finish_labels)}
@@ -744,15 +744,11 @@ def heatmap_counts(rows):
     for row in rows:
         grid = row['grid_position']
         position = row['position']
-        if grid is None or grid < 1:
-            grid_label = '—'
-        elif grid > HEATMAP_POSITION_LIMIT:
+        if grid is None or grid < 1 or grid > HEATMAP_POSITION_LIMIT:
             grid_label = '21+'
         else:
             grid_label = str(grid)
-        if position is None or position < 1:
-            finish_label = 'DNF'
-        elif position > HEATMAP_POSITION_LIMIT:
+        if position is None or position < 1 or position > HEATMAP_POSITION_LIMIT:
             finish_label = '21+'
         else:
             finish_label = str(position)
@@ -763,12 +759,13 @@ def heatmap_counts(rows):
     matrix = []
     for label, line in zip(finish_labels, counts):
         cells = []
-        for value in line:
+        for grid_label, value in zip(grid_labels, line):
             alpha = 0.0
             if value and maximum:
                 alpha = round(0.12 + 0.74 * (value / maximum), 3)
             cells.append({
                 'count': value,
+                'grid': grid_label,
                 'alpha': alpha,
                 'pct': round(value / total * 100, 2) if total else 0.0,
             })

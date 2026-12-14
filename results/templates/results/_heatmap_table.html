@@ -3,7 +3,11 @@
     <table class="heatmap-table">
       <thead>
         <tr>
-          <th class="heat-corner" scope="col"><span>Finish</span><span>Grid</span></th>
+          <th class="heat-corner" rowspan="2" scope="col"></th>
+          <th class="heat-row-head" rowspan="2" scope="col"></th>
+          <th class="heat-axis-x" colspan="{{ heatmap.grid_labels|length }}">Grid</th>
+        </tr>
+        <tr>
           {% for label in heatmap.grid_labels %}
             <th scope="col">{{ label }}</th>
           {% endfor %}
@@ -12,10 +16,13 @@
       <tbody>
         {% for row in heatmap.rows %}
           <tr>
+            {% if forloop.first %}
+              <th class="heat-axis-y" rowspan="{{ heatmap.rows|length }}">Finish</th>
+            {% endif %}
             <th scope="row">{{ row.label }}</th>
             {% for cell in row.cells %}
-              <td class="heat-cell{% if cell.count %} filled{% endif %}"
-                  {% if cell.count %}style="--heat: {{ cell.alpha }}" title="{{ cell.count }} entries · {{ cell.pct }}% of filtered results"{% endif %}>
+              <td class="heat-cell{% if cell.count %} filled clickable{% endif %}"
+                  {% if cell.count %}data-heat-grid="{{ cell.grid }}" data-heat-finish="{{ row.label }}" data-heat-count="{{ cell.count }}" tabindex="0" style="--heat: {{ cell.alpha }}" title="{{ cell.count }} entries · {{ cell.pct }}% of filtered results"{% endif %}>
                 {% if cell.count %}{{ cell.count }}{% endif %}
               </td>
             {% endfor %}

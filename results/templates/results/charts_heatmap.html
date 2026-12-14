@@ -26,11 +26,20 @@
       <datalist id="heat-driver-options-list"></datalist>
     </div>
     <div class="field">
-      <label for="heat-year">Season</label>
-      <select name="year" id="heat-year">
-        <option value="">All seasons</option>
+      <label for="heat-year-from">Season from</label>
+      <select name="year_from" id="heat-year-from">
+        <option value="">Any</option>
         {% for value in years %}
-          <option value="{{ value }}" {% if value == year %}selected{% endif %}>{{ value }}</option>
+          <option value="{{ value }}" {% if value == year_from %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="heat-year-to">Season to</label>
+      <select name="year_to" id="heat-year-to">
+        <option value="">Any</option>
+        {% for value in years %}
+          <option value="{{ value }}" {% if value == year_to %}selected{% endif %}>{{ value }}</option>
         {% endfor %}
       </select>
     </div>
