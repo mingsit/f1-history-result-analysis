@@ -361,6 +361,13 @@
     document.documentElement.setAttribute('data-f1-ready', pageName || '1');
   }
 
+  function syncYearRangeWidgets() {
+    if (window.F1YearRange) {
+      if (window.F1YearRange.init) { window.F1YearRange.init(); }
+      if (window.F1YearRange.sync) { window.F1YearRange.sync(); }
+    }
+  }
+
   function showError(error) {
     markReady();
     if (window.console && window.console.error) {
@@ -1596,6 +1603,7 @@
         ' drivers. The most successful stint determines driver\'s representing team.';
     }
     syncDashboardForm(state);
+    syncYearRangeWidgets();
     markReady();
   }
 
@@ -1673,11 +1681,15 @@
   function cleanHeatmap(state) {
     var next = cleanResults(state);
     // The heatmap uses the Results filters minus the round (an axis is not a
-    // filter here) and minus the grid filter (shown on the x-axis instead).
+    // filter here), the grid filter (shown on the x-axis), and the finish and
+    // winning-margin filters (which would skew the classification counts).
     // A season range replaces the single-season select.
     next.round = '';
     next.grid = '';
     next.year = '';
+    next.finish = '';
+    next.margin_op = '';
+    next.margin_value = '';
     next.year_from = positiveInt(state.year_from);
     next.year_to = positiveInt(state.year_to);
     next.page = 1;
@@ -1690,11 +1702,8 @@
       q: paramString(params, 'q'),
       year_from: paramString(params, 'year_from'),
       year_to: paramString(params, 'year_to'),
-      finish: paramString(params, 'finish'),
       team: paramString(params, 'team'),
       race: paramString(params, 'race'),
-      margin_op: paramString(params, 'margin_op'),
-      margin_value: paramString(params, 'margin_value'),
       driver: paramString(params, 'driver')
     });
   }
@@ -1709,11 +1718,8 @@
       q: value('q'),
       year_from: value('year_from'),
       year_to: value('year_to'),
-      finish: value('finish'),
       team: value('team'),
       race: value('race'),
-      margin_op: value('margin_op'),
-      margin_value: value('margin_value'),
       driver: value('driver')
     });
   }
@@ -1730,6 +1736,60 @@
       return '21+';
     }
     return value > HEATMAP_LIMIT ? '21+' : String(value);
+  }
+
+  function resolveHeatmapDriver(state, meta) {
+    if (state.driver) { return state.driver; }
+    if (!state.q || !meta || !meta.driver_lookup) { return ''; }
+    var needle = normalize(state.q);
+    var lookup = meta.driver_lookup;
+    var ids = Object.keys(lookup);
+    for (var index = 0; index < ids.length; index += 1) {
+      if (normalize(lookup[ids[index]]) === needle || normalize(ids[index]) === needle) {
+        return ids[index];
+      }
+    }
+    return '';
+  }
+
+  function eraPoleWinAverage(rows, driverId, yearFrom, yearTo) {
+    if (!driverId || !rows || !rows.length) { return null; }
+    var firstYear = null;
+    var lastYear = null;
+    rows.forEach(function (row) {
+      if (row.driver_id !== driverId) { return; }
+      var year = parseInt(row.year, 10);
+      if (!isFinite(year)) { return; }
+      if (firstYear === null || year < firstYear) { firstYear = year; }
+      if (lastYear === null || year > lastYear) { lastYear = year; }
+    });
+    if (firstYear === null || lastYear === null) { return null; }
+
+    var from = parseInt(yearFrom, 10);
+    var to = parseInt(yearTo, 10);
+    if (isFinite(from) && from > firstYear) { firstYear = from; }
+    if (isFinite(to) && to < lastYear) { lastYear = to; }
+    if (firstYear > lastYear) { return null; }
+
+    var byYear = Object.create(null);
+    rows.forEach(function (row) {
+      var year = parseInt(row.year, 10);
+      if (!isFinite(year) || year < firstYear || year > lastYear) { return; }
+      if (row.grid_position !== 1) { return; }
+      var item = byYear[year] || (byYear[year] = { starts: 0, wins: 0 });
+      item.starts += 1;
+      if (row.position === 1) { item.wins += 1; }
+    });
+
+    var total = 0;
+    var count = 0;
+    Object.keys(byYear).forEach(function (year) {
+      var item = byYear[year];
+      if (!item.starts) { return; }
+      total += (item.wins / item.starts) * 100;
+      count += 1;
+    });
+    return count ? total / count : null;
   }
 
   function heatmapMatrix(rows) {
@@ -1806,15 +1866,12 @@
       var cells = row.cells.map(function (cell) {
         var classes = 'heat-cell' + (cell.count ? ' filled clickable' : '');
         var style = cell.count ? ' style="--heat: ' + cell.alpha + '"' : '';
-        var title = cell.count
-          ? ' title="' + esc(cell.count + ' entries · ' + cell.pct + '% of filtered results') + '"'
-          : '';
         var link = cell.count
           ? ' data-heat-grid="' + esc(cell.grid) +
             '" data-heat-finish="' + esc(row.label) +
             '" data-heat-count="' + cell.count + '" tabindex="0"'
           : '';
-        return '<td class="' + classes + '"' + link + style + title + '>' +
+        return '<td class="' + classes + '"' + link + style + '>' +
           (cell.count ? cell.count : '') + '</td>';
       }).join('');
       var axis = rowIndex === 0
@@ -1830,15 +1887,15 @@
   }
 
   function syncHeatmapForm(state, meta) {
+    var summary = (meta && meta.summary) || {};
+    var yearFrom = state.year_from || (summary.min_year ? String(summary.min_year) : '');
+    var yearTo = state.year_to || (summary.max_year ? String(summary.max_year) : '');
     var mapping = {
       'heat-q': state.q,
-      'heat-year-from': state.year_from,
-      'heat-year-to': state.year_to,
-      'heat-finish': state.finish,
+      'heat-year-from': yearFrom,
+      'heat-year-to': yearTo,
       'heat-race': state.race,
-      'heat-team': state.team,
-      'heat-margin-op': state.margin_op,
-      'heat-margin-value': state.margin_value
+      'heat-team': state.team
     };
     Object.keys(mapping).forEach(function (id) {
       var input = byId(id);
@@ -1861,10 +1918,11 @@
       teamInput.value = teamName;
     }
 
+    var driverId = resolveHeatmapDriver(state, meta);
     var form = byId('heatmap-form');
     if (form) {
       var hidden = form.querySelector('input[name="driver"]');
-      if (state.driver) {
+      if (driverId) {
         if (!hidden) {
           hidden = document.createElement('input');
           hidden.type = 'hidden';
@@ -1872,28 +1930,21 @@
           hidden.id = 'heat-driver';
           form.appendChild(hidden);
         }
-        hidden.value = state.driver;
+        hidden.value = driverId;
       } else if (hidden) {
         hidden.parentNode.removeChild(hidden);
       }
     }
 
-    var marginField = byId('heat-margin-field');
-    var marginValue = byId('heat-margin-value');
-    if (marginField && marginValue) {
-      marginField.hidden = !state.margin_op;
-      marginValue.disabled = !state.margin_op;
-    }
-
     var advanced = document.querySelector('#heatmap-form .advanced-filter');
     if (advanced) {
-      advanced.open = Boolean(state.team || state.margin_op || state.race);
+      advanced.open = Boolean(state.team || state.race);
     }
 
     var hint = byId('heatmap-driver-hint');
     if (hint) {
-      if (state.driver && meta) {
-        var name = (meta.driver_lookup && meta.driver_lookup[state.driver]) || state.driver;
+      if (driverId && meta) {
+        var name = (meta.driver_lookup && meta.driver_lookup[driverId]) || driverId;
         hint.innerHTML = (
           '<p class="hint">Filtered to <strong>' + esc(name) + '</strong>. ' +
           '<a class="accent" href="' + esc(base + '/charts/heatmap/') + '">Clear driver filter</a></p>'
@@ -1902,18 +1953,6 @@
         hint.innerHTML = '';
       }
     }
-  }
-
-  function syncHeatmapMargin() {
-    var marginOp = byId('heat-margin-op');
-    var marginValue = byId('heat-margin-value');
-    var marginField = byId('heat-margin-field');
-    if (!marginOp || !marginValue || !marginField) {
-      return;
-    }
-    var active = marginOp.value !== '';
-    marginField.hidden = !active;
-    marginValue.disabled = !active;
   }
 
   function initHeatmap() {
@@ -1938,15 +1977,40 @@
           (matrix.total === 1 ? '' : 's') + ' match your filters. ' +
           'Rows are race classification, columns are grid position.';
       }
-      var pill = byId('heatmap-pill');
-      if (pill) {
-        pill.textContent = num(matrix.total) + ' rows';
-      }
       var legend = document.querySelector('.heatmap-legend-note');
       if (legend) {
         legend.textContent = 'Max cell: ' + num(matrix.max_count);
       }
+      var ratioEl = byId('heatmap-pole-ratio');
+      if (ratioEl) {
+        var poleStarts = 0;
+        var poleWins = 0;
+        matrix.rows.forEach(function (row) {
+          row.cells.forEach(function (cell) {
+            if (cell.grid === '1') {
+              poleStarts += cell.count;
+              if (row.label === '1') {
+                poleWins += cell.count;
+              }
+            }
+          });
+        });
+        var ratio = poleStarts ? ((poleWins / poleStarts) * 100).toFixed(2) + '%' : '—';
+        var ratioDriver = resolveHeatmapDriver(state, meta);
+        var text = ratioDriver
+          ? 'Pole-to-win conversion ratio for this driver: ' + ratio
+          : 'Pole-to-win conversion ratio: ' + ratio;
+        if (ratioDriver) {
+          var eraRatio = eraPoleWinAverage(
+            rows, ratioDriver, state.year_from, state.year_to
+          );
+          text += ' (Average in this era: ' +
+            (eraRatio === null ? '—' : eraRatio.toFixed(2) + '%') + ')';
+        }
+        ratioEl.textContent = text;
+      }
       syncHeatmapForm(state, meta);
+      syncYearRangeWidgets();
       markReady();
     }
 
@@ -1960,10 +2024,13 @@
       event.preventDefault();
       go(heatmapFromForm(form));
     });
-    var marginOp = byId('heat-margin-op');
-    if (marginOp) {
-      marginOp.addEventListener('change', syncHeatmapMargin);
-    }
+    ['heat-year-from', 'heat-year-to'].forEach(function (id) {
+      var el = byId(id);
+      if (!el) { return; }
+      el.addEventListener('change', function () {
+        go(heatmapFromForm(form));
+      });
+    });
     window.addEventListener('popstate', function () {
       state = readHeatmapState();
       render();
@@ -2104,6 +2171,7 @@
     applyChartsWindowBounds(state.window_mode, false);
     var windowInput = byId('moving-window');
     if (windowInput) { windowInput.value = state.window; }
+    syncYearRangeWidgets();
   }
 
   function renderCharts(rows, meta, state) {
@@ -2317,6 +2385,280 @@
       .catch(showError);
   }
 
+  /* ---------------------------------------------------------------- network */
+
+  function emptyNetworkData() {
+    return { driver: '', driver_name: '', nodes: [], edges: [], initial: [] };
+  }
+
+  function networkFromForm(form) {
+    var hidden = form ? form.querySelector('input[name="driver"]') : null;
+    var query = form ? form.querySelector('input[name="q"]') : null;
+    return {
+      driver: hidden ? String(hidden.value || '').trim() : '',
+      q: query ? String(query.value || '').trim() : ''
+    };
+  }
+
+  function readNetworkState() {
+    var params = new URLSearchParams(window.location.search);
+    var fromForm = networkFromForm(byId('network-form'));
+    return {
+      driver: paramString(params, 'driver') || fromForm.driver,
+      q: paramString(params, 'q') || fromForm.q
+    };
+  }
+
+  function syncNetworkForm(state, meta, driverId) {
+    var form = byId('network-form');
+    if (form) {
+      var hidden = form.querySelector('input[name="driver"]');
+      var query = form.querySelector('input[name="q"]');
+      if (hidden) { hidden.value = driverId || ''; }
+      if (query && driverId && meta && meta.driver_lookup) {
+        query.value = meta.driver_lookup[driverId] || driverId;
+      }
+    }
+
+    var hint = byId('network-driver-hint');
+    if (hint) {
+      if (driverId && meta) {
+        var name = (meta.driver_lookup && meta.driver_lookup[driverId]) || driverId;
+        hint.innerHTML = '<p class="hint">Showing the network for <strong>' +
+          esc(name) + '</strong>.</p>';
+      } else {
+        hint.innerHTML = '';
+      }
+    }
+
+    var reset = byId('network-reset');
+    if (reset) { reset.disabled = !driverId; }
+    var clear = byId('network-clear-all');
+    if (clear) {
+      clear.disabled = !(driverId || (state && state.q));
+    }
+  }
+
+  function buildNetworkBase(rows, meta) {
+    var info = Object.create(null);
+    var races = Object.create(null);
+    var teamSeasons = Object.create(null);
+    var representative = (meta && meta.representative_teams) || {};
+
+    rows.forEach(function (row) {
+      var key = row.driver_id;
+      if (!key) { return; }
+      var item = info[key];
+      if (!item) {
+        item = {
+          key: key,
+          name: (meta && meta.driver_lookup && meta.driver_lookup[key]) || row.driver_name || key,
+          starts: 0,
+          years: Object.create(null),
+          first: null,
+          last: null,
+          color: ''
+        };
+        info[key] = item;
+      }
+      item.starts += 1;
+      var year = parseInt(row.year, 10);
+      if (isFinite(year)) {
+        item.years[year] = true;
+        if (item.first === null || year < item.first) { item.first = year; }
+        if (item.last === null || year > item.last) { item.last = year; }
+      }
+      if (!item.color && row.team_color) {
+        item.color = teamColor(row.team_color, key);
+      }
+
+      if (row.grid_position === null || row.grid_position === undefined || row.grid_position === '') {
+        return;
+      }
+      var raceKey = row.year + '|' + row.round;
+      if (!races[raceKey]) { races[raceKey] = Object.create(null); }
+      races[raceKey][key] = true;
+
+      if (!row.team_id) { return; }
+      var teamKey = row.year + '|' + row.team_id;
+      if (!teamSeasons[teamKey]) { teamSeasons[teamKey] = Object.create(null); }
+      if (!teamSeasons[teamKey][key]) { teamSeasons[teamKey][key] = Object.create(null); }
+      teamSeasons[teamKey][key][row.round] = true;
+    });
+
+    var coDrivers = Object.create(null);
+    Object.keys(races).forEach(function (raceKey) {
+      var starters = Object.keys(races[raceKey]);
+      starters.forEach(function (key) {
+        if (!coDrivers[key]) { coDrivers[key] = Object.create(null); }
+        starters.forEach(function (other) {
+          if (other !== key) { coDrivers[key][other] = true; }
+        });
+      });
+    });
+
+    var pairs = Object.create(null);
+    Object.keys(teamSeasons).forEach(function (teamKey) {
+      var year = parseInt(teamKey.split('|')[0], 10);
+      var starters = teamSeasons[teamKey];
+      var keys = Object.keys(starters).sort();
+      var roundsByYear = (meta && meta.rounds_by_year) || {};
+      var seasonRounds = parseInt(roundsByYear[year], 10);
+      if (!isFinite(seasonRounds) || seasonRounds <= 0) {
+        keys.forEach(function (key) {
+          Object.keys(starters[key]).forEach(function (round) {
+            seasonRounds = Math.max(seasonRounds, parseInt(round, 10) || 0);
+          });
+        });
+      }
+      if (!isFinite(seasonRounds) || seasonRounds <= 0) { seasonRounds = 1; }
+
+      keys.forEach(function (first, firstIndex) {
+        keys.slice(firstIndex + 1).forEach(function (second) {
+          var shared = 0;
+          Object.keys(starters[first]).forEach(function (round) {
+            if (starters[second][round]) { shared += 1; }
+          });
+          if (!shared) { return; }
+          var left = first < second ? first : second;
+          var right = first < second ? second : first;
+          var pairKey = left + '|' + right;
+          var pair = pairs[pairKey];
+          if (!pair) {
+            pair = pairs[pairKey] = {
+              a: left,
+              b: right,
+              weight: 0,
+              years: Object.create(null)
+            };
+          }
+          pair.weight += shared / seasonRounds;
+          pair.years[year] = true;
+        });
+      });
+    });
+
+    var nodes = Object.keys(info).sort().map(function (key) {
+      var item = info[key];
+      var team = representative[key] || {};
+      return {
+        key: key,
+        name: item.name,
+        color: team.color || item.color || teamColor('', key),
+        seasons: Object.keys(item.years).length,
+        starts: item.starts,
+        first_year: item.first,
+        last_year: item.last,
+        titles: 0
+      };
+    });
+
+    var edges = Object.keys(pairs).sort().map(function (pairKey) {
+      var pair = pairs[pairKey];
+      return {
+        a: pair.a,
+        b: pair.b,
+        weight: Math.round(pair.weight * 10000) / 10000,
+        seasons: Object.keys(pair.years).map(function (year) {
+          return parseInt(year, 10);
+        }).sort(function (left, right) { return left - right; })
+      };
+    });
+
+    return { info: info, coDrivers: coDrivers, nodes: nodes, edges: edges };
+  }
+
+  function buildNetworkData(base, driverId, meta) {
+    if (!driverId || !base.info[driverId]) {
+      return emptyNetworkData();
+    }
+    var initial = Object.keys(base.coDrivers[driverId] || {});
+    if (initial.indexOf(driverId) === -1) { initial.push(driverId); }
+    initial.sort();
+    return {
+      driver: driverId,
+      driver_name: (meta && meta.driver_lookup && meta.driver_lookup[driverId]) || driverId,
+      nodes: base.nodes,
+      edges: base.edges,
+      initial: initial
+    };
+  }
+
+  function initNetwork() {
+    var form = byId('network-form');
+    if (!form || !window.F1Network) {
+      return;
+    }
+
+    var meta = null;
+    var rows = null;
+    var base = null;
+    var state = readNetworkState();
+
+    window.F1NetworkClearAll = function () {
+      state = { driver: '', q: '' };
+      window.F1Network.init(emptyNetworkData());
+      syncNetworkForm(state, meta, '');
+      markReady();
+    };
+
+    function render() {
+      var driverId = state.driver;
+      if (!driverId && state.q && meta) {
+        driverId = resolveHeatmapDriver(state, meta);
+      }
+      if (driverId && meta && meta.driver_lookup && !meta.driver_lookup[driverId]) {
+        driverId = '';
+      }
+
+      if (!driverId || !rows) {
+        window.F1Network.init(emptyNetworkData());
+        syncNetworkForm(state, meta, '');
+        markReady();
+        return;
+      }
+
+      if (!base) { base = buildNetworkBase(rows, meta); }
+      var data = buildNetworkData(base, driverId, meta);
+      if (!data.driver) {
+        window.F1Network.init(emptyNetworkData());
+        syncNetworkForm(state, meta, '');
+        markReady();
+        return;
+      }
+
+      window.F1Network.setData(data);
+      syncNetworkForm(state, meta, driverId);
+      markReady();
+    }
+
+    function go(next) {
+      state = { driver: next.driver || '', q: next.q || '' };
+      render();
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      go(networkFromForm(form));
+    });
+
+    var hidden = byId('network-driver');
+    if (hidden) {
+      hidden.addEventListener('change', function () {
+        go(networkFromForm(form));
+      });
+    }
+
+    Promise.all([loadJSON('meta.json'), loadJSON('results.json')])
+      .then(function (values) {
+        meta = values[0];
+        rows = values[1];
+        state = readNetworkState();
+        render();
+      })
+      .catch(showError);
+  }
+
   /* -------------------------------------------------------------- bootstrap */
   function init() {
     if (pageName === 'results') {
@@ -2329,6 +2671,8 @@
       initCharts();
     } else if (pageName === 'charts-heatmap') {
       initHeatmap();
+    } else if (pageName === 'charts-network') {
+      initNetwork();
     }
   }
 

@@ -611,49 +611,62 @@ def driver_peak_order(year_from=None, year_to=None, mode='win', window=20):
     return tuple(key for key, _peak in ranking)
 
 
-@lru_cache(maxsize=1)
-def teammate_network(hub_limit=20, hops=2):
-    """Return the teammate graph around the drivers with the most active seasons.
+@lru_cache(maxsize=8)
+def teammate_network(driver_id=None):
+    """Return the driver-first teammate graph.
 
-    * Hubs are the ``hub_limit`` drivers with the most distinct seasons, with
-      starts and name breaking ties.
-    * Two drivers are linked when they started at least one race for the same
-      team in the same season.
-    * Link weight is the number of races they started together divided by the
-      season length, summed across every season they were teammates. A pair
-      that started 12 of 24 races together therefore contributes ``0.5``; a
-      pair that started 6 of 7 contributes ``0.857``. Each season counts once,
-      so short and long seasons are weighted equally.
-    * Only nodes within ``hops`` teammate links of a hub are included. The
-      browser starts with the hubs visible and expands one hop per
-      double-click.
+    When a driver is selected, the initial nodes are that driver plus every
+    other driver who started at least one race alongside them. Every teammate
+    pair in the archive is returned as an edge so the browser can draw links
+    between any shown drivers, and can add a node's complete teammate set on a
+    double-click. Without a selection the graph is intentionally empty.
+
+    Link weight is the number of races two drivers started for the same team
+    divided by that season's race count, summed across every shared season.
+    Each season counts once, so short and long seasons are weighted equally.
     """
     items = entity_directory(group_by='driver')
     by_key = {item['key']: item for item in items}
+    if driver_id and driver_id not in by_key:
+        driver_id = None
+    if not driver_id:
+        return {
+            'driver': '',
+            'driver_name': '',
+            'nodes': [],
+            'edges': [],
+            'initial': [],
+        }
+
     rounds_by_year = _rounds_by_year()
 
+    # (year, round) -> every driver who took the start. This is wider than the
+    # teammate pairs: it includes everyone the selected driver raced against.
+    races = defaultdict(set)
     # (year, team) -> driver -> rounds they started for that team. A missing
-    # grid slot marks the handful of entries that never took the start
-    # ("Withdrew" / "Illness"), so they should not count as shared races.
+    # grid slot marks entries that never took the start, so they do not count.
     team_seasons = defaultdict(lambda: defaultdict(set))
     for row in _rows():
-        if not row['driver_id'] or not row['team_id']:
+        if not row['driver_id'] or row['grid_position'] is None:
             continue
-        if row['grid_position'] is None:
-            continue
-        team_seasons[(row['year'], row['team_id'])][row['driver_id']].add(
-            row['round']
-        )
+        races[(row['year'], row['round'])].add(row['driver_id'])
+        if row['team_id']:
+            team_seasons[(row['year'], row['team_id'])][row['driver_id']].add(
+                row['round']
+            )
+
+    co_drivers = defaultdict(set)
+    for starters in races.values():
+        for key in starters:
+            co_drivers[key].update(starters - {key})
 
     pair_weights = defaultdict(float)
     pair_seasons = defaultdict(set)
-    adjacency = defaultdict(set)
-
     for (year, _team_id), starters in team_seasons.items():
         season_rounds = rounds_by_year.get(year) or max(
             (max(rounds) for rounds in starters.values()), default=1
         )
-        keys = list(starters)
+        keys = sorted(starters)
         for first_index, first in enumerate(keys):
             for second in keys[first_index + 1:]:
                 shared = len(starters[first] & starters[second])
@@ -662,31 +675,10 @@ def teammate_network(hub_limit=20, hops=2):
                 pair = tuple(sorted((first, second)))
                 pair_weights[pair] += shared / season_rounds
                 pair_seasons[pair].add(year)
-                adjacency[first].add(second)
-                adjacency[second].add(first)
-
-    hubs = sorted(
-        items,
-        key=lambda item: (-item['seasons'], -item['starts'], item['name'].lower()),
-    )[:hub_limit]
-    hub_keys = [item['key'] for item in hubs]
-
-    # Keep the hubs and everyone within ``hops`` teammate links of them.
-    included = set(hub_keys)
-    frontier = set(hub_keys)
-    for _hop in range(max(1, hops)):
-        following = set()
-        for key in frontier:
-            following.update(adjacency.get(key, ()))
-        following -= included
-        included.update(following)
-        frontier = following
-        if not frontier:
-            break
 
     nodes = []
-    for key in sorted(included):
-        item = by_key.get(key, {})
+    for key in sorted(by_key):
+        item = by_key[key]
         nodes.append({
             'key': key,
             'name': item.get('name') or key,
@@ -701,8 +693,6 @@ def teammate_network(hub_limit=20, hops=2):
     edges = []
     for pair in sorted(pair_weights):
         first, second = pair
-        if first not in included or second not in included:
-            continue
         edges.append({
             'a': first,
             'b': second,
@@ -710,13 +700,13 @@ def teammate_network(hub_limit=20, hops=2):
             'seasons': sorted(pair_seasons[pair]),
         })
 
+    initial = sorted(co_drivers.get(driver_id, set()) | {driver_id})
     return {
+        'driver': driver_id,
+        'driver_name': by_key[driver_id]['name'],
         'nodes': nodes,
         'edges': edges,
-        'hubs': hub_keys,
-        'initial': list(hub_keys),
-        'hub_limit': hub_limit,
-        'hops': hops,
+        'initial': initial,
     }
 
 

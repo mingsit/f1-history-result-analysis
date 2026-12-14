@@ -60,6 +60,10 @@
   {% else %}
     <div class="no-data">No season data.</div>
   {% endif %}
+  <p>
+    <a class="more-link accent" href="{% url 'charts_heatmap' %}?driver={{ career.driver_id }}">View Grid Heatmap →</a>
+    <a class="more-link accent" style="margin-left: 16px;" href="{% url 'charts_network' %}?driver={{ career.driver_id }}">View Driver's Network →</a>
+  </p>
 </div>
 
 <div class="card">
@@ -98,14 +102,14 @@
             <td><a class="race-link" href="{% url 'standings' %}?year={{ season.year }}">{{ season.year }}</a></td>
             <td class="muted nowrap">{{ season.team_name }}</td>
             <td class="num">
-              {% if season.position %}
-                <span class="pos-badge {% if season.position == 1 %}p1{% elif season.position == 2 %}p2{% elif season.position == 3 %}p3{% endif %}">{{ season.position }}</span>
-              {% else %}&mdash;{% endif %}
               {% if season.is_wdc %}
                 <span class="wdc-flag">WDC</span>
               {% elif season.wdc_mismatch %}
                 <span class="wdc-flag ghost" title="Official WDC: {{ season.wdc }}">WDC: {{ season.wdc }}</span>
               {% endif %}
+              {% if season.position %}
+                <span class="pos-badge {% if season.position == 1 %}p1{% elif season.position == 2 %}p2{% elif season.position == 3 %}p3{% endif %}">{{ season.position }}</span>
+              {% else %}&mdash;{% endif %}
             </td>
             <td class="num">{{ season.starts }}</td>
             <td class="num">{{ season.wins }}</td>

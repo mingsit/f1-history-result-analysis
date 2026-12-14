@@ -1280,6 +1280,10 @@
     // re-init pickers
     if (window.F1InitPickers) { window.F1InitPickers(); }
     if (window.F1ReinitPage) { try { window.F1ReinitPage(); } catch (e) { console.error(e); } }
+    if (window.F1YearRange && window.F1YearRange.init) { window.F1YearRange.init(); }
+    if (window.F1Network && window.F1Network.init) {
+      try { window.F1Network.init(); } catch (e) { console.error(e); }
+    }
   }
 
   async function refreshForm(form) {
@@ -1349,378 +1353,587 @@
   window.F1AjaxBind = bind;
 })();
 
-/* Teammate network: a small force layout over the pre-computed graph. */
+/* Driver network: a force layout for the selected driver's co-race field. */
 (function () {
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var WIDTH = 1200;
   var HEIGHT = 720;
   var PADDING = 60;
+  var state = null;
 
-  function initNetwork() {
-    var svg = document.getElementById('network-graph');
-    var dataElement = document.getElementById('network-data');
-    if (!svg || !dataElement) {
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function emptyData() {
+    return { driver: '', driver_name: '', nodes: [], edges: [], initial: [] };
+  }
+
+  function create(tag, attributes) {
+    var element = document.createElementNS(SVG_NS, tag);
+    Object.keys(attributes || {}).forEach(function (name) {
+      element.setAttribute(name, attributes[name]);
+    });
+    return element;
+  }
+
+  function renderEmpty(svg) {
+    while (svg.firstChild) {
+      svg.removeChild(svg.firstChild);
+    }
+    var empty = byId('network-empty');
+    if (empty) { empty.hidden = false; }
+    var tooltip = byId('network-tooltip');
+    if (tooltip) { tooltip.hidden = true; }
+    var count = byId('network-count');
+    if (count) { count.textContent = '0 drivers'; }
+    var sub = byId('network-sub');
+    if (sub) { sub.textContent = 'Select a driver above to build their network.'; }
+    var reset = byId('network-reset');
+    if (reset) { reset.disabled = true; }
+    var form = byId('network-form');
+    var hasFilter = false;
+    if (form) {
+      var query = form.querySelector('input[name="q"]');
+      var hidden = form.querySelector('input[name="driver"]');
+      hasFilter = Boolean((query && query.value) || (hidden && hidden.value));
+    }
+    var clear = byId('network-clear-all');
+    if (clear) { clear.disabled = !hasFilter; }
+  }
+
+  function initialPosition(index, count) {
+    var angle = (index / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
+    var radius = count <= 24 ? 210 : 260 + (index % 4) * 34;
+    return {
+      x: WIDTH / 2 + Math.cos(angle) * radius,
+      y: HEIGHT / 2 + Math.sin(angle) * radius
+    };
+  }
+
+  function visibleKeys() {
+    return Object.keys(state.visible);
+  }
+
+  function layout() {
+    var keys = visibleKeys();
+    var count = keys.length;
+    keys.forEach(function (key, index) {
+      if (!state.positions[key]) {
+        state.positions[key] = initialPosition(index, count);
+      }
+    });
+
+    var iterations = count <= 40 ? 240 : (count <= 130 ? 180 : (count <= 320 ? 120 : 80));
+    var spring = count <= 40 ? 150 : (count <= 130 ? 95 : 60);
+    var repulsion = count <= 130 ? 90000 : 130000;
+    var alpha = 1;
+    var decay = Math.pow(0.02, 1 / iterations);
+
+    for (var step = 0; step < iterations; step += 1) {
+      var dx = {};
+      var dy = {};
+      keys.forEach(function (key) {
+        dx[key] = 0;
+        dy[key] = 0;
+      });
+
+      var stride = count > 340 ? 2 : 1;
+      for (var i = 0; i < count; i += 1) {
+        var first = keys[i];
+        var firstPosition = state.positions[first];
+        for (var j = i + 1; j < count; j += stride) {
+          var second = keys[j];
+          var secondPosition = state.positions[second];
+          var deltaX = firstPosition.x - secondPosition.x;
+          var deltaY = firstPosition.y - secondPosition.y;
+          var distanceSquared = deltaX * deltaX + deltaY * deltaY;
+          if (distanceSquared < 1) {
+            deltaX = (i - j) * 0.01 + 0.1;
+            deltaY = (j - i) * 0.01 + 0.1;
+            distanceSquared = deltaX * deltaX + deltaY * deltaY;
+          }
+          var distance = Math.sqrt(distanceSquared);
+          var force = repulsion / distanceSquared;
+          var forceX = (deltaX / distance) * force;
+          var forceY = (deltaY / distance) * force;
+          dx[first] += forceX;
+          dy[first] += forceY;
+          dx[second] -= forceX;
+          dy[second] -= forceY;
+        }
+      }
+
+      state.edges.forEach(function (edge) {
+        if (!state.visible[edge.a] || !state.visible[edge.b]) {
+          return;
+        }
+        var left = state.positions[edge.a];
+        var right = state.positions[edge.b];
+        var deltaX = right.x - left.x;
+        var deltaY = right.y - left.y;
+        var edgeDistance = Math.sqrt(deltaX * deltaX + deltaY * deltaY) || 1;
+        var edgeForce = (edgeDistance - spring) * 0.012;
+        var edgeX = (deltaX / edgeDistance) * edgeForce;
+        var edgeY = (deltaY / edgeDistance) * edgeForce;
+        dx[edge.a] += edgeX;
+        dy[edge.a] += edgeY;
+        dx[edge.b] -= edgeX;
+        dy[edge.b] -= edgeY;
+      });
+
+      keys.forEach(function (key) {
+        var position = state.positions[key];
+        dx[key] += (WIDTH / 2 - position.x) * 0.002;
+        dy[key] += (HEIGHT / 2 - position.y) * 0.002;
+        var moveX = dx[key] * alpha;
+        var moveY = dy[key] * alpha;
+        var move = Math.sqrt(moveX * moveX + moveY * moveY);
+        if (move > 28) {
+          moveX = (moveX / move) * 28;
+          moveY = (moveY / move) * 28;
+        }
+        position.x += moveX;
+        position.y += moveY;
+      });
+
+      alpha *= decay;
+    }
+
+    var minX = Infinity;
+    var minY = Infinity;
+    var maxX = -Infinity;
+    var maxY = -Infinity;
+    keys.forEach(function (key) {
+      var position = state.positions[key];
+      minX = Math.min(minX, position.x);
+      minY = Math.min(minY, position.y);
+      maxX = Math.max(maxX, position.x);
+      maxY = Math.max(maxY, position.y);
+    });
+    var spanX = Math.max(1, maxX - minX);
+    var spanY = Math.max(1, maxY - minY);
+    var scale = Math.min(
+      (WIDTH - PADDING * 2) / spanX,
+      (HEIGHT - PADDING * 2) / spanY
+    );
+    keys.forEach(function (key) {
+      var position = state.positions[key];
+      position.x = PADDING + (position.x - minX) * scale +
+        (WIDTH - PADDING * 2 - spanX * scale) / 2;
+      position.y = PADDING + (position.y - minY) * scale +
+        (HEIGHT - PADDING * 2 - spanY * scale) / 2;
+    });
+  }
+
+  function nodeRadius(node) {
+    var seasons = Math.max(1, Number(node.seasons) || 1);
+    return Math.max(4.5, Math.min(13, 3.5 + Math.sqrt(seasons) * 1.5));
+  }
+
+  function showTooltip(event, node) {
+    var tooltip = byId('network-tooltip');
+    if (!tooltip) {
+      return;
+    }
+    var parts = [node.name];
+    if (node.seasons) { parts.push(node.seasons + ' seasons'); }
+    if (node.starts) { parts.push(node.starts + ' starts'); }
+    if (node.first_year && node.last_year) {
+      parts.push(node.first_year + '–' + node.last_year);
+    }
+    tooltip.textContent = parts.join(' · ');
+    var wrapper = document.getElementById('network-graph').parentNode;
+    var rect = wrapper.getBoundingClientRect();
+    tooltip.hidden = false;
+    tooltip.style.left = (event.clientX - rect.left + 14) + 'px';
+    tooltip.style.top = (event.clientY - rect.top + 14) + 'px';
+  }
+
+  function hideTooltip() {
+    var tooltip = byId('network-tooltip');
+    if (tooltip) {
+      tooltip.hidden = true;
+    }
+  }
+
+  function render() {
+    var svg = byId('network-graph');
+    if (!svg || !state) {
+      return;
+    }
+    while (svg.firstChild) {
+      svg.removeChild(svg.firstChild);
+    }
+    var edgeGroup = create('g', { class: 'network-edges' });
+    var nodeGroup = create('g', { class: 'network-nodes' });
+    svg.appendChild(edgeGroup);
+    svg.appendChild(nodeGroup);
+
+    var keys = visibleKeys();
+    var showAllLabels = keys.length <= 60;
+
+    state.edges.forEach(function (edge) {
+      if (!state.visible[edge.a] || !state.visible[edge.b]) {
+        return;
+      }
+      var left = state.positions[edge.a];
+      var right = state.positions[edge.b];
+      if (!left || !right) {
+        return;
+      }
+      var weight = Number(edge.weight) || 0;
+      var ratio = state.maxWeight ? weight / state.maxWeight : 0;
+      var line = create('line', {
+        x1: left.x.toFixed(2),
+        y1: left.y.toFixed(2),
+        x2: right.x.toFixed(2),
+        y2: right.y.toFixed(2),
+        stroke: '#e10600',
+        'stroke-width': (0.7 + 5.2 * Math.pow(ratio, 0.65)).toFixed(2),
+        'stroke-opacity': (0.16 + 0.52 * ratio).toFixed(2)
+      });
+      var label = create('title');
+      label.textContent = (
+        state.nodeById[edge.a].name + ' & ' + state.nodeById[edge.b].name +
+        ' · ' + weight.toFixed(2) + ' season-equivalent races' +
+        (edge.seasons && edge.seasons.length ? ' across ' + edge.seasons.join(', ') : '')
+      );
+      line.appendChild(label);
+      edgeGroup.appendChild(line);
+    });
+
+    keys.forEach(function (key) {
+      var node = state.nodeById[key] || { key: key, name: key, color: '#8ec5ff' };
+      var position = state.positions[key];
+      var radius = nodeRadius(node);
+      var isSelected = Boolean(state.selected[key]);
+      var isAdded = Boolean(state.added[key]);
+      var group = create('g', {
+        class: 'network-node' + (isSelected ? ' is-selected' : '') +
+          (isAdded ? ' is-added' : ''),
+        'data-key': key,
+        transform: 'translate(' + position.x.toFixed(2) + ',' + position.y.toFixed(2) + ')'
+      });
+
+      group.appendChild(create('circle', {
+        r: radius.toFixed(2),
+        fill: node.color || '#8ec5ff',
+        'fill-opacity': isSelected ? '0.98' : '0.78',
+        stroke: isSelected ? '#ffffff' : 'rgba(255,255,255,0.55)',
+        'stroke-width': isSelected ? '1.8' : '0.8'
+      }));
+
+      var text = create('text', {
+        class: 'network-label' + (isSelected || showAllLabels ? ' visible' : ''),
+        x: radius + 5,
+        y: 3
+      });
+      text.textContent = node.name;
+      group.appendChild(text);
+
+      group.addEventListener('mouseenter', function (event) {
+        showTooltip(event, node);
+      });
+      group.addEventListener('mousemove', function (event) {
+        showTooltip(event, node);
+      });
+      group.addEventListener('mouseleave', hideTooltip);
+      group.addEventListener('dblclick', function (event) {
+        event.preventDefault();
+        expand(key);
+      });
+
+      nodeGroup.appendChild(group);
+    });
+
+    var empty = byId('network-empty');
+    if (empty) { empty.hidden = true; }
+    var count = byId('network-count');
+    if (count) {
+      count.textContent = keys.length + (keys.length === 1 ? ' driver' : ' drivers');
+    }
+    var sub = byId('network-sub');
+    if (sub) {
+      var addedCount = keys.filter(function (key) { return state.added[key]; }).length;
+      var extra = addedCount ? ' (' + addedCount + ' added)' : '';
+      sub.textContent = 'Showing ' + keys.length + ' drivers who raced with ' +
+        state.driverName + extra +
+        '. Double-click a driver to add all of their teammates.';
+    }
+    var reset = byId('network-reset');
+    if (reset) { reset.disabled = false; }
+    var clear = byId('network-clear-all');
+    if (clear) { clear.disabled = false; }
+  }
+
+  function expand(key) {
+    if (!state || !state.adjacency[key]) {
+      return;
+    }
+    var parent = state.positions[key] || initialPosition(0, 1);
+    var added = false;
+    state.adjacency[key].forEach(function (item, index) {
+      if (state.visible[item.key]) {
+        return;
+      }
+      state.visible[item.key] = true;
+      state.added[item.key] = true;
+      var angle = (index / Math.max(1, state.adjacency[key].length)) * Math.PI * 2;
+      state.positions[item.key] = {
+        x: parent.x + Math.cos(angle) * 48,
+        y: parent.y + Math.sin(angle) * 48
+      };
+      added = true;
+    });
+    if (!added) {
+      return;
+    }
+    layout();
+    render();
+  }
+
+  function resetNetwork() {
+    if (!state) {
+      return;
+    }
+    state.visible = {};
+    state.added = {};
+    state.initialKeys.forEach(function (key) { state.visible[key] = true; });
+    state.positions = {};
+    layout();
+    render();
+  }
+
+  function clearEverything() {
+    var form = byId('network-form');
+    if (form) {
+      var query = form.querySelector('input[name="q"]');
+      var hidden = form.querySelector('input[name="driver"]');
+      if (query) { query.value = ''; }
+      if (hidden) { hidden.value = ''; }
+    }
+    var hint = byId('network-driver-hint');
+    if (hint) { hint.innerHTML = ''; }
+    // Static builds own the filter state, so let their controller clear it too.
+    if (window.F1NetworkClearAll) {
+      window.F1NetworkClearAll();
+      return;
+    }
+    initNetwork(emptyData());
+  }
+
+  function initNetwork(dataOverride) {
+    var svg = byId('network-graph');
+    var dataElement = byId('network-data');
+    if (!svg) {
       return;
     }
 
-    var data;
-    try {
-      data = JSON.parse(dataElement.textContent);
-    } catch (error) {
-      return;
+    var data = dataOverride || null;
+    if (data && dataElement) {
+      dataElement.textContent = JSON.stringify(data);
     }
-    if (!data || !data.nodes || !data.nodes.length) {
+    if (!data && dataElement) {
+      try {
+        data = JSON.parse(dataElement.textContent);
+      } catch (error) {
+        data = null;
+      }
+    }
+    if (!data || !data.driver) {
+      state = null;
+      renderEmpty(svg);
       return;
     }
 
     var nodeById = {};
-    data.nodes.forEach(function (node) {
+    (data.nodes || []).forEach(function (node) {
       nodeById[node.key] = node;
     });
 
     var adjacency = {};
     var maxWeight = 0;
-    (data.edges || []).forEach(function (edge) {
+    var edges = data.edges || [];
+    edges.forEach(function (edge) {
       if (!adjacency[edge.a]) { adjacency[edge.a] = []; }
       if (!adjacency[edge.b]) { adjacency[edge.b] = []; }
       adjacency[edge.a].push({ key: edge.b, edge: edge });
       adjacency[edge.b].push({ key: edge.a, edge: edge });
-      if (edge.weight > maxWeight) { maxWeight = edge.weight; }
+      if (Number(edge.weight) > maxWeight) { maxWeight = Number(edge.weight); }
     });
 
-    var hubKeys = (data.hubs || data.initial || []).filter(function (key) {
-      return Boolean(nodeById[key]);
-    });
-    var hubSet = {};
-    hubKeys.forEach(function (key) { hubSet[key] = true; });
-
+    var selected = {};
+    selected[data.driver] = true;
     var visible = {};
-    hubKeys.forEach(function (key) { visible[key] = true; });
-
-    var positions = {};
-    var tooltip = document.getElementById('network-tooltip');
-    var edgeGroup = null;
-    var nodeGroup = null;
-
-    function create(tag, attributes) {
-      var element = document.createElementNS(SVG_NS, tag);
-      Object.keys(attributes || {}).forEach(function (name) {
-        element.setAttribute(name, attributes[name]);
-      });
-      return element;
-    }
-
-    function visibleKeys() {
-      return Object.keys(visible);
-    }
-
-    function initialPosition(index, count) {
-      var angle = (index / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
-      var radius = count <= 24 ? 210 : 260 + (index % 4) * 34;
-      return {
-        x: WIDTH / 2 + Math.cos(angle) * radius,
-        y: HEIGHT / 2 + Math.sin(angle) * radius
-      };
-    }
-
-    function layout() {
-      var keys = visibleKeys();
-      var count = keys.length;
-      keys.forEach(function (key, index) {
-        if (!positions[key]) {
-          positions[key] = initialPosition(index, count);
-        }
-      });
-
-      var iterations = count <= 40 ? 240 : (count <= 130 ? 180 : (count <= 320 ? 120 : 80));
-      var spring = count <= 40 ? 150 : (count <= 130 ? 95 : 60);
-      var repulsion = count <= 130 ? 90000 : 130000;
-      var alpha = 1;
-      var decay = Math.pow(0.02, 1 / iterations);
-
-      for (var step = 0; step < iterations; step += 1) {
-        var dx = {};
-        var dy = {};
-        keys.forEach(function (key) {
-          dx[key] = 0;
-          dy[key] = 0;
-        });
-
-        var stride = count > 340 ? 2 : 1;
-        for (var i = 0; i < count; i += 1) {
-          var first = keys[i];
-          var firstPosition = positions[first];
-          for (var j = i + 1; j < count; j += stride) {
-            var second = keys[j];
-            var secondPosition = positions[second];
-            var deltaX = firstPosition.x - secondPosition.x;
-            var deltaY = firstPosition.y - secondPosition.y;
-            var distanceSquared = deltaX * deltaX + deltaY * deltaY;
-            if (distanceSquared < 1) {
-              deltaX = (i - j) * 0.01 + 0.1;
-              deltaY = (j - i) * 0.01 + 0.1;
-              distanceSquared = deltaX * deltaX + deltaY * deltaY;
-            }
-            var distance = Math.sqrt(distanceSquared);
-            var force = repulsion / distanceSquared;
-            var forceX = (deltaX / distance) * force;
-            var forceY = (deltaY / distance) * force;
-            dx[first] += forceX;
-            dy[first] += forceY;
-            dx[second] -= forceX;
-            dy[second] -= forceY;
-          }
-        }
-
-        (data.edges || []).forEach(function (edge) {
-          if (!visible[edge.a] || !visible[edge.b]) {
-            return;
-          }
-          var left = positions[edge.a];
-          var right = positions[edge.b];
-          var deltaX = right.x - left.x;
-          var deltaY = right.y - left.y;
-          var distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY) || 1;
-          var force = (distance - spring) * 0.012;
-          var forceX = (deltaX / distance) * force;
-          var forceY = (deltaY / distance) * force;
-          dx[edge.a] += forceX;
-          dy[edge.a] += forceY;
-          dx[edge.b] -= forceX;
-          dy[edge.b] -= forceY;
-        });
-
-        keys.forEach(function (key) {
-          var position = positions[key];
-          dx[key] += (WIDTH / 2 - position.x) * 0.002;
-          dy[key] += (HEIGHT / 2 - position.y) * 0.002;
-          var moveX = dx[key] * alpha;
-          var moveY = dy[key] * alpha;
-          var move = Math.sqrt(moveX * moveX + moveY * moveY);
-          if (move > 28) {
-            moveX = (moveX / move) * 28;
-            moveY = (moveY / move) * 28;
-          }
-          position.x += moveX;
-          position.y += moveY;
-        });
-
-        alpha *= decay;
-      }
-
-      var minX = Infinity;
-      var minY = Infinity;
-      var maxX = -Infinity;
-      var maxY = -Infinity;
-      keys.forEach(function (key) {
-        var position = positions[key];
-        minX = Math.min(minX, position.x);
-        minY = Math.min(minY, position.y);
-        maxX = Math.max(maxX, position.x);
-        maxY = Math.max(maxY, position.y);
-      });
-      var spanX = Math.max(1, maxX - minX);
-      var spanY = Math.max(1, maxY - minY);
-      var scale = Math.min(
-        (WIDTH - PADDING * 2) / spanX,
-        (HEIGHT - PADDING * 2) / spanY
-      );
-      keys.forEach(function (key) {
-        var position = positions[key];
-        position.x = PADDING + (position.x - minX) * scale +
-          (WIDTH - PADDING * 2 - spanX * scale) / 2;
-        position.y = PADDING + (position.y - minY) * scale +
-          (HEIGHT - PADDING * 2 - spanY * scale) / 2;
-      });
-    }
-
-    function nodeRadius(node) {
-      if (hubSet[node.key]) {
-        return 9;
-      }
-      var seasons = Number(node.seasons) || 0;
-      return Math.max(5, Math.min(8, 4.5 + seasons * 0.16));
-    }
-
-    function showTooltip(event, node) {
-      if (!tooltip) {
+    var initialKeys = [];
+    (data.initial || [data.driver]).forEach(function (key) {
+      if (!nodeById[key] || visible[key]) {
         return;
       }
-      var parts = [node.name];
-      if (node.seasons) { parts.push(node.seasons + ' seasons'); }
-      if (node.starts) { parts.push(node.starts + ' starts'); }
-      if (node.first_year && node.last_year) {
-        parts.push(node.first_year + '–' + node.last_year);
-      }
-      tooltip.textContent = parts.join(' · ');
-      var wrapper = svg.parentNode;
-      var rect = wrapper.getBoundingClientRect();
-      tooltip.hidden = false;
-      tooltip.style.left = (event.clientX - rect.left + 14) + 'px';
-      tooltip.style.top = (event.clientY - rect.top + 14) + 'px';
+      visible[key] = true;
+      initialKeys.push(key);
+    });
+    if (!visible[data.driver] && nodeById[data.driver]) {
+      visible[data.driver] = true;
+      initialKeys.unshift(data.driver);
     }
 
-    function hideTooltip() {
-      if (tooltip) {
-        tooltip.hidden = true;
-      }
-    }
+    state = {
+      data: data,
+      driverName: data.driver_name || data.driver,
+      nodeById: nodeById,
+      adjacency: adjacency,
+      maxWeight: maxWeight,
+      edges: edges,
+      selected: selected,
+      added: {},
+      visible: visible,
+      initialKeys: initialKeys,
+      positions: {}
+    };
 
-    function render() {
-      while (svg.firstChild) {
-        svg.removeChild(svg.firstChild);
-      }
-      edgeGroup = create('g', { class: 'network-edges' });
-      nodeGroup = create('g', { class: 'network-nodes' });
-      svg.appendChild(edgeGroup);
-      svg.appendChild(nodeGroup);
-
-      var keys = visibleKeys();
-      var showAllLabels = keys.length <= 60;
-
-      (data.edges || []).forEach(function (edge) {
-        if (!visible[edge.a] || !visible[edge.b]) {
-          return;
-        }
-        var left = positions[edge.a];
-        var right = positions[edge.b];
-        if (!left || !right) {
-          return;
-        }
-        var ratio = maxWeight ? edge.weight / maxWeight : 0;
-        var line = create('line', {
-          x1: left.x.toFixed(2),
-          y1: left.y.toFixed(2),
-          x2: right.x.toFixed(2),
-          y2: right.y.toFixed(2),
-          stroke: '#e10600',
-          'stroke-width': (0.7 + 5.2 * Math.pow(ratio, 0.65)).toFixed(2),
-          'stroke-opacity': (0.16 + 0.52 * ratio).toFixed(2)
-        });
-        var label = create('title');
-        label.textContent = (
-          nodeById[edge.a].name + ' & ' + nodeById[edge.b].name +
-          ' · ' + edge.weight.toFixed(2) + ' season-equivalent races' +
-          (edge.seasons && edge.seasons.length ? ' across ' + edge.seasons.join(', ') : '')
-        );
-        line.appendChild(label);
-        edgeGroup.appendChild(line);
-      });
-
-      keys.forEach(function (key) {
-        var node = nodeById[key] || { key: key, name: key, color: '#8ec5ff' };
-        var position = positions[key];
-        var radius = nodeRadius(node);
-        var isHub = Boolean(hubSet[key]);
-        var group = create('g', {
-          class: 'network-node' + (isHub ? ' is-hub' : ''),
-          'data-key': key,
-          transform: 'translate(' + position.x.toFixed(2) + ',' + position.y.toFixed(2) + ')'
-        });
-
-        group.appendChild(create('circle', {
-          r: radius,
-          fill: node.color || '#8ec5ff',
-          'fill-opacity': isHub ? '0.95' : '0.78',
-          stroke: isHub ? '#ffffff' : 'rgba(255,255,255,0.55)',
-          'stroke-width': isHub ? '1.6' : '0.8'
-        }));
-
-        var text = create('text', {
-          class: 'network-label' + (isHub || showAllLabels ? ' visible' : ''),
-          x: radius + 5,
-          y: 3
-        });
-        text.textContent = node.name;
-        group.appendChild(text);
-
-        group.addEventListener('mouseenter', function (event) {
-          showTooltip(event, node);
-        });
-        group.addEventListener('mousemove', function (event) {
-          showTooltip(event, node);
-        });
-        group.addEventListener('mouseleave', hideTooltip);
-        group.addEventListener('dblclick', function (event) {
-          event.preventDefault();
-          expand(key);
-        });
-
-        nodeGroup.appendChild(group);
-      });
-
-      var count = document.getElementById('network-count');
-      if (count) {
-        count.textContent = keys.length + (keys.length === 1 ? ' driver' : ' drivers');
-      }
-      var sub = document.getElementById('network-sub');
-      if (sub) {
-        sub.textContent = 'Showing ' + keys.length + ' of ' + data.nodes.length +
-          ' reachable drivers. Double-click a driver to add their immediate teammates.';
-      }
-    }
-
-    function expand(key) {
-      var neighbours = adjacency[key] || [];
-      var added = false;
-      var parent = positions[key] || initialPosition(0, 1);
-      neighbours.forEach(function (item, index) {
-        if (visible[item.key]) {
-          return;
-        }
-        visible[item.key] = true;
-        var angle = (index / Math.max(1, neighbours.length)) * Math.PI * 2;
-        positions[item.key] = {
-          x: parent.x + Math.cos(angle) * 48,
-          y: parent.y + Math.sin(angle) * 48
-        };
-        added = true;
-      });
-      if (!added) {
-        return;
-      }
-      layout();
-      render();
-    }
-
-    function expandAll() {
-      hubKeys.forEach(function (key) {
-        (adjacency[key] || []).forEach(function (item) {
-          if (!visible[item.key]) {
-            visible[item.key] = true;
-            positions[item.key] = null;
-          }
-        });
-      });
-      layout();
-      render();
-    }
-
-    function reset() {
-      visible = {};
-      hubKeys.forEach(function (key) { visible[key] = true; });
-      positions = {};
-      layout();
-      render();
-    }
-
-    var resetButton = document.getElementById('network-reset');
+    var resetButton = byId('network-reset');
     if (resetButton) {
-      resetButton.addEventListener('click', reset);
+      resetButton.onclick = resetNetwork;
     }
-    var expandButton = document.getElementById('network-expand-all');
-    if (expandButton) {
-      expandButton.addEventListener('click', expandAll);
+    var clearButton = byId('network-clear-all');
+    if (clearButton) {
+      clearButton.onclick = clearEverything;
     }
-
     layout();
     render();
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initNetwork);
+    document.addEventListener('DOMContentLoaded', function () { initNetwork(); });
   } else {
     initNetwork();
+  }
+
+  window.F1Network = {
+    init: initNetwork,
+    setData: setData
+  };
+
+  function setData(data) {
+    initNetwork(data || emptyData());
+  }
+})();
+
+/* Dual-thumb season range slider. */
+(function () {
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function initYearRange(root) {
+    if (!root || root.dataset.yearRangeReady === '1') { return; }
+    root.dataset.yearRangeReady = '1';
+    var min = parseInt(root.dataset.min, 10);
+    var max = parseInt(root.dataset.max, 10);
+    if (!isFinite(min) || !isFinite(max)) { return; }
+    var fromRange = root.querySelector('[data-range="from"]');
+    var toRange = root.querySelector('[data-range="to"]');
+    var fromInput = document.getElementById(root.dataset.fromInput);
+    var toInput = document.getElementById(root.dataset.toInput);
+    var label = (root.closest('.field') || root).querySelector('[data-range-label]');
+    var fill = root.querySelector('.year-range-fill');
+    if (!fromRange || !toRange || !fromInput || !toInput) { return; }
+
+    function values() {
+      var from = clamp(parseInt(fromInput.value, 10) || min, min, max);
+      var to = clamp(parseInt(toInput.value, 10) || max, min, max);
+      if (from > to) { from = to; }
+      return { from: from, to: to };
+    }
+
+    function paint(from, to) {
+      var span = Math.max(1, max - min);
+      var left = ((from - min) / span) * 100;
+      var right = ((to - min) / span) * 100;
+      if (fill) {
+        fill.style.left = left + '%';
+        fill.style.width = Math.max(0, right - left) + '%';
+      }
+      if (label) {
+        label.textContent = from + ' – ' + to;
+      }
+    }
+
+    function sync() {
+      var v = values();
+      fromRange.min = String(min); fromRange.max = String(max); fromRange.value = String(v.from);
+      toRange.min = String(min); toRange.max = String(max); toRange.value = String(v.to);
+      paint(v.from, v.to);
+    }
+
+    function commit(from, to, source) {
+      from = clamp(parseInt(from, 10) || min, min, max);
+      to = clamp(parseInt(to, 10) || max, min, max);
+      if (source === 'from' && from > to) { to = from; }
+      if (source === 'to' && to < from) { from = to; }
+      var changed = false;
+      if (String(from) !== fromInput.value) {
+        fromInput.value = String(from);
+        fromInput.dispatchEvent(new Event('change', { bubbles: true }));
+        changed = true;
+      } else {
+        fromInput.value = String(from);
+      }
+      if (String(to) !== toInput.value) {
+        toInput.value = String(to);
+        toInput.dispatchEvent(new Event('change', { bubbles: true }));
+        changed = true;
+      } else {
+        toInput.value = String(to);
+      }
+      sync();
+
+      // Django ajax-main forms (the heatmap) do not re-run inline scripts after
+      // a swap, so submit from here to keep the range control live.
+      var form = fromInput.form || toInput.form;
+      var isStatic = Boolean(window.F1_PAGE) || Boolean(document.querySelector('script[data-f1-static]'));
+      if (changed && form && form.hasAttribute('data-ajax-main') && !isStatic) {
+        setTimeout(function () {
+          if (form.requestSubmit) { form.requestSubmit(); }
+          else { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
+        }, 0);
+      }
+    }
+
+    fromRange.addEventListener('input', function () { paint(parseInt(fromRange.value, 10), Math.max(parseInt(fromRange.value, 10), parseInt(toRange.value, 10))); if (label) { label.textContent = fromRange.value + ' – ' + Math.max(parseInt(fromRange.value, 10), parseInt(toRange.value, 10)); } });
+    toRange.addEventListener('input', function () { paint(Math.min(parseInt(fromRange.value, 10), parseInt(toRange.value, 10)), parseInt(toRange.value, 10)); if (label) { label.textContent = Math.min(parseInt(fromRange.value, 10), parseInt(toRange.value, 10)) + ' – ' + toRange.value; } });
+    fromRange.addEventListener('change', function () { commit(fromRange.value, toRange.value, 'from'); });
+    toRange.addEventListener('change', function () { commit(fromRange.value, toRange.value, 'to'); });
+
+    // When hidden inputs are changed programmatically (static-app, ajax swap),
+    // keep the visible slider in sync.
+    fromInput.addEventListener('year-range-sync', sync);
+    toInput.addEventListener('year-range-sync', sync);
+
+    sync();
+  }
+
+  function initAll() {
+    document.querySelectorAll('[data-year-range]').forEach(initYearRange);
+  }
+
+  window.F1YearRange = { init: initAll, sync: function (root) {
+    if (!root) { initAll(); return; }
+    var el = typeof root === 'string' ? document.querySelector(root) : root;
+    if (el) {
+      var from = document.getElementById(el.dataset.fromInput);
+      var to = document.getElementById(el.dataset.toInput);
+      if (from) { from.dispatchEvent(new Event('year-range-sync')); }
+      if (to) { to.dispatchEvent(new Event('year-range-sync')); }
+    }
+  }};
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAll);
+  } else {
+    initAll();
   }
 })();
 

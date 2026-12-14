@@ -1,5 +1,5 @@
 from django.core.paginator import Paginator
-from django.db.models import F, Q
+from django.db.models import Count, F, Max, Min, Q
 from django.http import Http404
 from django.shortcuts import render
 from django.urls import reverse
@@ -147,15 +147,49 @@ def charts(request):
 
 
 def charts_network(request):
-    """Teammate network for the drivers with the most active seasons."""
+    """Teammate network for a driver selected on the page."""
     summary = stats.dataset_summary()
     if not summary['results']:
         return render(request, 'results/empty.html', _empty_context())
 
+    driver_items = stats.entity_directory(group_by='driver')
+    by_key = {item['key']: item for item in driver_items}
+    driver_id = request.GET.get('driver') or ''
+    if driver_id not in by_key:
+        driver_id = ''
+    query = request.GET.get('q') or ''
+    if not driver_id and query:
+        needle = normalize_text(query)
+        match = next(
+            (
+                item
+                for item in driver_items
+                if normalize_text(item['name']) == needle
+                or normalize_text(item['key']) == needle
+            ),
+            None,
+        )
+        if match:
+            driver_id = match['key']
+
+    network = stats.teammate_network(driver_id or None)
+    if driver_id and not query:
+        query = by_key[driver_id]['name']
+
     return render(request, 'results/charts_network.html', {
         'active': 'charts',
         'summary': summary,
-        'network': stats.teammate_network(),
+        'network': network,
+        'driver': driver_id,
+        'driver_name': network.get('driver_name') or '',
+        'query': query,
+        'driver_options': sorted(
+            (
+                {'label': item['name'], 'value': item['key']}
+                for item in driver_items
+            ),
+            key=lambda option: option['label'].lower(),
+        ),
     })
 
 
@@ -304,14 +338,19 @@ def charts_rolling_average(request):
 
 
 def _filtered_results(
-    request, include_round=True, include_grid=True, year_range=False
+    request,
+    include_round=True,
+    include_grid=True,
+    year_range=False,
+    include_finish=True,
+    include_margin=True,
 ):
     """Apply the Results filter form to ``RaceResult``.
 
-    The heatmap reuses this with ``include_round`` and ``include_grid`` off:
-    the round is no longer a filter, and the grid position becomes an axis
-    rather than a filter. It also asks for ``year_range`` so a season span
-    replaces the single-season select.
+    The heatmap reuses this with the round, grid, finish and margin filters
+    off: the round is no longer a filter, grid/finish are axes, and finishing
+    filters would distort the classification distribution. It also asks for
+    ``year_range`` so a season span replaces the single-season select.
     """
     qs = RaceResult.objects.all()
 
@@ -410,24 +449,29 @@ def _filtered_results(
         else:
             position = ''
 
-    finish = request.GET.get('finish') or ''
-    if finish == 'win':
-        qs = qs.filter(position=1)
-    elif finish == 'podium':
-        qs = qs.filter(position__lte=3)
-    elif finish == 'points':
-        qs = qs.filter(position__lte=10)
+    finish = ''
+    if include_finish:
+        finish = request.GET.get('finish') or ''
+        if finish == 'win':
+            qs = qs.filter(position=1)
+        elif finish == 'podium':
+            qs = qs.filter(position__lte=3)
+        elif finish == 'points':
+            qs = qs.filter(position__lte=10)
 
-    margin_op = request.GET.get('margin_op') or ''
-    if margin_op not in ('lt', 'gt'):
-        margin_op = ''
-    margin_value = _as_float(request.GET.get('margin_value'))
-    if margin_value is not None and margin_value < 0:
-        margin_value = None
-    if margin_op and margin_value is not None:
-        qs = qs.filter(**{f'winning_margin__{margin_op}': margin_value})
-    else:
-        margin_op = ''
+    margin_op = ''
+    margin_value = None
+    if include_margin:
+        margin_op = request.GET.get('margin_op') or ''
+        if margin_op not in ('lt', 'gt'):
+            margin_op = ''
+        margin_value = _as_float(request.GET.get('margin_value'))
+        if margin_value is not None and margin_value < 0:
+            margin_value = None
+        if margin_op and margin_value is not None:
+            qs = qs.filter(**{f'winning_margin__{margin_op}': margin_value})
+        else:
+            margin_op = ''
 
     return qs, {
         'year': year,
@@ -447,6 +491,45 @@ def _filtered_results(
         'margin_value': margin_value,
         'race_names': race_names,
     }
+
+
+def _era_pole_win_average(driver_id, year_from, year_to):
+    """Average the per-season pole-to-win ratios across a driver's era.
+
+    The era is the driver's first-to-last season, narrowed by any selected
+    season range. Each season's ratio is the share of P1 grid starts that
+    converted into a P1 finish; seasons without a P1 starter are skipped.
+    """
+    bounds = RaceResult.objects.filter(driver_id=driver_id).aggregate(
+        first_year=Min('year'), last_year=Max('year')
+    )
+    first_year = bounds['first_year']
+    last_year = bounds['last_year']
+    if not first_year or not last_year:
+        return None
+    if year_from:
+        first_year = max(first_year, year_from)
+    if year_to:
+        last_year = min(last_year, year_to)
+    if first_year > last_year:
+        return None
+
+    rows = (
+        RaceResult.objects.filter(
+            year__gte=first_year, year__lte=last_year, grid_position=1
+        )
+        .values('year')
+        .annotate(
+            starts=Count('id'),
+            wins=Count('id', filter=Q(position=1)),
+        )
+    )
+    ratios = [
+        row['wins'] / row['starts'] * 100
+        for row in rows
+        if row['starts']
+    ]
+    return sum(ratios) / len(ratios) if ratios else None
 
 
 def results_list(request):
@@ -507,11 +590,52 @@ def charts_heatmap(request):
         return render(request, 'results/empty.html', _empty_context())
 
     qs, filters = _filtered_results(
-        request, include_round=False, include_grid=False, year_range=True
+        request,
+        include_round=False,
+        include_grid=False,
+        year_range=True,
+        include_finish=False,
+        include_margin=False,
     )
     heatmap = stats.heatmap_counts(
         qs.values('grid_position', 'position')
     )
+    pole_starts = 0
+    pole_wins = 0
+    for row in heatmap['rows']:
+        for cell in row['cells']:
+            if cell['grid'] == '1':
+                pole_starts += cell['count']
+                if row['label'] == '1':
+                    pole_wins += cell['count']
+    pole_win_ratio = (pole_wins / pole_starts * 100) if pole_starts else None
+
+    driver_items = stats.entity_directory(group_by='driver')
+    # A driver chosen from the heatmap's own search box is stored as ``q``.
+    # Resolve an exact name back to the driver so the ratio comparison behaves
+    # the same as a ``?driver=`` link from a driver detail page.
+    ratio_driver_id = filters['driver']
+    ratio_driver_name = filters['driver_name']
+    if not ratio_driver_id and filters['query']:
+        needle = normalize_text(filters['query'])
+        match = next(
+            (
+                item
+                for item in driver_items
+                if normalize_text(item['name']) == needle
+                or normalize_text(item['key']) == needle
+            ),
+            None,
+        )
+        if match:
+            ratio_driver_id = match['key']
+            ratio_driver_name = match['name']
+
+    era_pole_win_ratio = None
+    if ratio_driver_id:
+        era_pole_win_ratio = _era_pole_win_average(
+            ratio_driver_id, filters['year_from'], filters['year_to']
+        )
 
     team_items = stats.entity_directory(group_by='team')
     teams = sorted(
@@ -528,13 +652,17 @@ def charts_heatmap(request):
         'summary': summary,
         'heatmap': heatmap,
         'total_results': heatmap['total'],
+        'pole_starts': pole_starts,
+        'pole_wins': pole_wins,
+        'pole_win_ratio': pole_win_ratio,
+        'era_pole_win_ratio': era_pole_win_ratio,
         'years': sorted(stats.available_years()),
         'teams': teams,
-        'driver_names': sorted(
-            {item['name'] for item in stats.entity_directory(group_by='driver')}
-        ),
+        'driver_names': sorted({item['name'] for item in driver_items}),
         'team_name': team_name,
         **filters,
+        'driver': ratio_driver_id,
+        'driver_name': ratio_driver_name,
     }
     return render(request, 'results/charts_heatmap.html', context)
 

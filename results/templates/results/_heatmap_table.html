@@ -22,7 +22,7 @@
             <th scope="row">{{ row.label }}</th>
             {% for cell in row.cells %}
               <td class="heat-cell{% if cell.count %} filled clickable{% endif %}"
-                  {% if cell.count %}data-heat-grid="{{ cell.grid }}" data-heat-finish="{{ row.label }}" data-heat-count="{{ cell.count }}" tabindex="0" style="--heat: {{ cell.alpha }}" title="{{ cell.count }} entries · {{ cell.pct }}% of filtered results"{% endif %}>
+                  {% if cell.count %}data-heat-grid="{{ cell.grid }}" data-heat-finish="{{ row.label }}" data-heat-count="{{ cell.count }}" tabindex="0" style="--heat: {{ cell.alpha }}"{% endif %}>
                 {% if cell.count %}{{ cell.count }}{% endif %}
               </td>
             {% endfor %}

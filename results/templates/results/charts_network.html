@@ -1,46 +1,63 @@
 {% extends "base.html" %}
 
-{% block title %}Teammate network · F1 Race Results{% endblock %}
+{% block title %}Driver network · F1 Race Results{% endblock %}
 
 {% block content %}
 <a class="back-link" href="{% url 'charts' %}">← All charts</a>
 
+{{ network|json_script:"network-data" }}
+{{ driver_options|json_script:"network-driver-options" }}
+
 <section class="hero">
   <div class="hero-copy">
     <p class="eyebrow">Careers connected</p>
-    <h1><span class="accent">Teammate</span> network</h1>
-    <p class="lede">The {{ network.hub_limit }} drivers with the most active seasons are shown first. Double-click any driver to add their immediate teammates.</p>
+    <h1><span class="accent">Driver</span> network</h1>
+    <p class="lede">Choose a driver to see everyone they raced against or alongside, plus teammate links across the whole field.</p>
   </div>
 </section>
+
+<div class="card">
+  <form method="get" class="controls" id="network-form" data-ajax-main="1">
+    <div class="field grow">
+      <label for="network-q">Driver</label>
+      <input type="text" name="q" id="network-q" value="{{ query }}" placeholder="Type to search a driver…" list="network-driver-list" data-driver-picker="network-driver-options" data-value-for="network-driver" autocomplete="off">
+      <datalist id="network-driver-list"></datalist>
+      <input type="hidden" name="driver" id="network-driver" value="{{ driver }}">
+    </div>
+    <button class="btn" type="submit">Show network</button>
+  </form>
+  <div id="network-driver-hint">
+    {% if driver %}
+      <p class="hint">Showing the network for <strong>{{ driver_name|default:driver }}</strong>.</p>
+    {% endif %}
+  </div>
+</div>
 
 <div class="card" id="network-card">
   <div class="card-head">
     <div>
       <h2>Drivers and their teammates</h2>
-      <p id="network-sub">Double-click a node to expand it. Thicker links mean more season-equivalent races together.</p>
+      <p id="network-sub">Select a driver above to build their network.</p>
     </div>
-    <span class="pill" id="network-count">{{ network.hub_limit }} drivers</span>
+    <span class="pill" id="network-count">0 drivers</span>
   </div>
 
   <div class="network-toolbar">
-    <button type="button" class="btn ghost" id="network-expand-all">Expand top {{ network.hub_limit }}</button>
-    <button type="button" class="btn ghost" id="network-reset">Reset</button>
-    <span class="network-hint">Link width = races started together ÷ races in that season, added over every shared season.</span>
+    <button type="button" class="btn ghost" id="network-reset" {% if not driver %}disabled{% endif %}>Reset</button>
+    <button type="button" class="btn ghost" id="network-clear-all" {% if not driver and not query %}disabled{% endif %}>Clear All</button>
+    <span class="network-hint">Reset restores the selected driver's starting graph. Clear All removes the driver filter and the entire graph. Double-click a driver to add all of their teammates.</span>
   </div>
 
   <div class="network-canvas-wrap">
-    <svg id="network-graph" viewBox="0 0 1200 720" role="img" aria-label="Teammate network graph"></svg>
+    <svg id="network-graph" viewBox="0 0 1200 720" role="img" aria-label="Driver network graph"></svg>
+    <div class="network-empty" id="network-empty" {% if driver %}hidden{% endif %}>Choose a driver above to build their network.</div>
     <div class="network-tooltip" id="network-tooltip" hidden></div>
   </div>
 
   <div class="network-legend">
-    <span><i class="network-dot hub"></i> Top {{ network.hub_limit }} by active seasons</span>
-    <span><i class="network-dot teammate"></i> Teammate</span>
-    <span><i class="network-line"></i> Season-equal races together</span>
+    <span><i class="network-dot selected"></i> Selected driver</span>
+    <span><i class="network-dot"></i> Driver · size = seasons started</span>
+    <span><i class="network-line"></i> Teammates · width = season-equivalent races together</span>
   </div>
 </div>
-{% endblock %}
-
-{% block scripts %}
-  {{ network|json_script:"network-data" }}
 {% endblock %}

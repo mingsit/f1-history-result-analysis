@@ -1144,7 +1144,29 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
 .network-node .network-label.visible,
 .network-node:hover .network-label { display: block; }
 
-.network-node.is-hub .network-label { fill: #fff; font-size: 10px; font-weight: 800; }
+.network-node.is-selected .network-label {
+  fill: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.network-node.is-added circle {
+  stroke: rgba(142, 197, 255, 0.95);
+  stroke-width: 1.4;
+}
+
+.network-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.network-empty[hidden] { display: none; }
 
 .network-tooltip {
   position: absolute;
@@ -1181,7 +1203,7 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
   background: #8ec5ff;
 }
 
-.network-dot.hub {
+.network-dot.selected {
   background: #fff;
   box-shadow: 0 0 0 2px rgba(225, 6, 0, 0.65);
 }
@@ -1292,6 +1314,68 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
 }
 
 .heatmap-legend-note { margin-left: auto; color: var(--muted-2); }
+
+/* ---------- Year range slider ---------- */
+.year-range-field { min-width: 240px; flex: 1 1 260px; }
+.year-range-label { color: var(--text); font-variant-numeric: tabular-nums; }
+.year-range {
+  position: relative;
+  height: 38px;
+  display: flex;
+  align-items: center;
+}
+.year-range-track,
+.year-range-fill {
+  position: absolute;
+  left: 0; right: 0;
+  height: 6px;
+  border-radius: 999px;
+}
+.year-range-track { background: rgba(255,255,255,0.12); }
+.year-range-fill { background: var(--accent); }
+.year-range input[type="range"] {
+  position: absolute;
+  left: 0; width: 100%;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+}
+.year-range input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
+  height: 6px;
+}
+.year-range input[type="range"]::-moz-range-track {
+  background: transparent;
+  height: 6px;
+}
+.year-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+  cursor: pointer;
+  margin-top: -6px;
+}
+.year-range input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+  cursor: pointer;
+}
+.year-range input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid rgba(225, 6, 0, 0.5);
+  outline-offset: 2px;
+}
 
 @media (max-width: 640px) {
   .network-canvas-wrap { height: 420px; }
