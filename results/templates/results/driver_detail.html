@@ -76,9 +76,9 @@
   </div>
   {% if career.wdc_mismatch_seasons %}
     <div class="notice" style="margin: 0 0 12px;">
-      <strong>Official WDC differs from the imported results:</strong>
+      <strong>Official WDC{% if career.wdc_mismatch_seasons|length == 1 %} in {{ career.wdc_mismatch_seasons.0.year }}{% endif %}:</strong>
       {% for season in career.wdc_mismatch_seasons %}
-        {{ season.year }} — {{ season.wdc }}{% if not forloop.last %}; {% endif %}
+        {% if career.wdc_mismatch_seasons|length == 1 %}{{ season.wdc }}{% else %}{{ season.year }}: {{ season.wdc }}{% if not forloop.last %}; {% endif %}{% endif %}
       {% endfor %}
     </div>
   {% endif %}

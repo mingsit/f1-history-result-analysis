@@ -152,6 +152,7 @@ def charts_network(request):
     if not summary['results']:
         return render(request, 'results/empty.html', _empty_context())
 
+    min_year, max_year = summary['min_year'], summary['max_year']
     driver_items = stats.entity_directory(group_by='driver')
     by_key = {item['key']: item for item in driver_items}
     driver_id = request.GET.get('driver') or ''
@@ -172,7 +173,18 @@ def charts_network(request):
         if match:
             driver_id = match['key']
 
-    network = stats.teammate_network(driver_id or None)
+    if driver_id and driver_id in by_key:
+        range_min = by_key[driver_id].get('first_year') or min_year
+        range_max = by_key[driver_id].get('last_year') or max_year
+    else:
+        range_min, range_max = min_year, max_year
+
+    year_from = _clamp(_as_int(request.GET.get('year_from'), range_min), range_min, range_max)
+    year_to = _clamp(_as_int(request.GET.get('year_to'), range_max), range_min, range_max)
+    if year_from > year_to:
+        year_from, year_to = year_to, year_from
+
+    network = stats.teammate_network(driver_id or None, year_from, year_to)
     if driver_id and not query:
         query = by_key[driver_id]['name']
 
@@ -185,11 +197,22 @@ def charts_network(request):
         'query': query,
         'driver_options': sorted(
             (
-                {'label': item['name'], 'value': item['key']}
+                {
+                    'label': item['name'],
+                    'value': item['key'],
+                    'first_year': item.get('first_year'),
+                    'last_year': item.get('last_year'),
+                }
                 for item in driver_items
             ),
             key=lambda option: option['label'].lower(),
         ),
+        'year_from': year_from,
+        'year_to': year_to,
+        'min_year': min_year,
+        'max_year': max_year,
+        'range_min': range_min,
+        'range_max': range_max,
     })
 
 

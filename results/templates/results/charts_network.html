@@ -24,11 +24,22 @@
       <datalist id="network-driver-list"></datalist>
       <input type="hidden" name="driver" id="network-driver" value="{{ driver }}">
     </div>
+    <div class="field year-range-field">
+      <label for="net-year-from-range">Season range <span class="year-range-label" data-range-label>{{ year_from|default:range_min }} – {{ year_to|default:range_max }}</span></label>
+      <div class="year-range" data-year-range data-min="{{ range_min|default:min_year }}" data-max="{{ range_max|default:max_year }}" data-global-min="{{ min_year|default:summary.min_year }}" data-global-max="{{ max_year|default:summary.max_year }}" data-from-input="net-year-from" data-to-input="net-year-to">
+        <div class="year-range-track"></div>
+        <div class="year-range-fill"></div>
+        <input type="range" id="net-year-from-range" data-range="from" min="{{ range_min|default:min_year }}" max="{{ range_max|default:max_year }}" value="{{ year_from|default:range_min }}" aria-label="Season from">
+        <input type="range" id="net-year-to-range" data-range="to" min="{{ range_min|default:min_year }}" max="{{ range_max|default:max_year }}" value="{{ year_to|default:range_max }}" aria-label="Season to">
+      </div>
+      <input type="hidden" name="year_from" id="net-year-from" value="{{ year_from|default:range_min }}">
+      <input type="hidden" name="year_to" id="net-year-to" value="{{ year_to|default:range_max }}">
+    </div>
     <button class="btn" type="submit">Show network</button>
   </form>
   <div id="network-driver-hint">
     {% if driver %}
-      <p class="hint">Showing the network for <strong>{{ driver_name|default:driver }}</strong>.</p>
+      <p class="hint">Showing the network for <strong>{{ driver_name|default:driver }}</strong>{% if year_from and year_to and min_year and max_year %}{% if year_from != min_year or year_to != max_year %} ({{ year_from }}–{{ year_to }}){% endif %}{% endif %}.</p>
     {% endif %}
   </div>
 </div>
@@ -44,8 +55,8 @@
 
   <div class="network-toolbar">
     <button type="button" class="btn ghost" id="network-reset" {% if not driver %}disabled{% endif %}>Reset</button>
-    <button type="button" class="btn ghost" id="network-clear-all" {% if not driver and not query %}disabled{% endif %}>Clear All</button>
-    <span class="network-hint">Double-click a driver to expand their teammates.</span>
+    <button type="button" class="btn ghost" id="network-clear-all" {% if not driver and not query and year_from == min_year and year_to == max_year %}disabled{% endif %}>Clear All</button>
+    <span class="network-hint">Reset restores the starting graph and fits the view. Clear All removes driver/range filters and the graph. Drag nodes to move them, drag background to pan, Ctrl + / Ctrl − / Ctrl + scroll to zoom, Ctrl 0 to fit. Double-click a driver to expand teammates.</span>
   </div>
 
   <div class="network-canvas-wrap">
@@ -60,9 +71,9 @@
   </div>
 
   <div class="network-legend">
-    <span><i class="network-dot selected"></i> Selected driver</span>
-    <span><i class="network-dot"></i> Driver · size = seasons started</span>
-    <span><i class="network-line"></i> Teammates · width = season-equivalent races together</span>
+    <span><i class="network-dot selected"></i> Selected driver </span>
+    <span><i class="network-dot"></i> Driver </span>
+    <span><i class="network-line"></i> Teammates </span>
   </div>
 </div>
 {% endblock %}

@@ -612,7 +612,7 @@ def driver_peak_order(year_from=None, year_to=None, mode='win', window=20):
 
 
 @lru_cache(maxsize=8)
-def teammate_network(driver_id=None):
+def teammate_network(driver_id=None, year_from=None, year_to=None):
     """Return the driver-first teammate graph.
 
     When a driver is selected, the initial nodes are that driver plus every
@@ -642,16 +642,29 @@ def teammate_network(driver_id=None):
 
     # (year, round) -> every driver who took the start. This is wider than the
     # teammate pairs: it includes everyone the selected driver raced against.
+    # Races are collected for the selected season range only so the initial
+    # visible node set respects the filter.
     races = defaultdict(set)
     # (year, team) -> driver -> rounds they started for that team. A missing
     # grid slot marks entries that never took the start, so they do not count.
+    # Team/teammate data is collected from the full archive so linkages are not
+    # affected by the season filter.
     team_seasons = defaultdict(lambda: defaultdict(set))
+    team_colors = {}
     for row in _rows():
+        year = row['year']
+        team_id = row['team_id']
+        if team_id and team_id not in team_colors:
+            team_colors[team_id] = team_color(row['team_color'], team_id)
         if not row['driver_id'] or row['grid_position'] is None:
             continue
-        races[(row['year'], row['round'])].add(row['driver_id'])
-        if row['team_id']:
-            team_seasons[(row['year'], row['team_id'])][row['driver_id']].add(
+        in_range = (year_from is None or year >= year_from) and (
+            year_to is None or year <= year_to
+        )
+        if in_range:
+            races[(year, row['round'])].add(row['driver_id'])
+        if team_id:
+            team_seasons[(year, team_id)][row['driver_id']].add(
                 row['round']
             )
 
@@ -662,7 +675,8 @@ def teammate_network(driver_id=None):
 
     pair_weights = defaultdict(float)
     pair_seasons = defaultdict(set)
-    for (year, _team_id), starters in team_seasons.items():
+    pair_team_weights = defaultdict(lambda: defaultdict(float))
+    for (year, team_id), starters in team_seasons.items():
         season_rounds = rounds_by_year.get(year) or max(
             (max(rounds) for rounds in starters.values()), default=1
         )
@@ -673,8 +687,10 @@ def teammate_network(driver_id=None):
                 if not shared:
                     continue
                 pair = tuple(sorted((first, second)))
-                pair_weights[pair] += shared / season_rounds
+                weight = shared / season_rounds
+                pair_weights[pair] += weight
                 pair_seasons[pair].add(year)
+                pair_team_weights[pair][team_id] += weight
 
     nodes = []
     for key in sorted(by_key):
@@ -693,11 +709,20 @@ def teammate_network(driver_id=None):
     edges = []
     for pair in sorted(pair_weights):
         first, second = pair
+        team_weights = pair_team_weights.get(pair, {})
+        team_id = ''
+        if team_weights:
+            team_id = max(
+                team_weights,
+                key=lambda item: (team_weights[item], item)
+            )
         edges.append({
             'a': first,
             'b': second,
             'weight': round(pair_weights[pair], 4),
             'seasons': sorted(pair_seasons[pair]),
+            'team_id': team_id,
+            'color': team_colors.get(team_id) or team_color('', team_id or first),
         })
 
     initial = sorted(co_drivers.get(driver_id, set()) | {driver_id})

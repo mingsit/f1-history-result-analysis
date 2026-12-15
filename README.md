@@ -15,7 +15,7 @@ The same pages are published as a static site on **GitHub Pages** at
   driver's most-used career number; season standings use the number from that
   season, and driver profiles use the latest active season's number. Active
   years are shown as exact ranges, e.g. `2001, 2003–2018, 2021–2026`.
-* **Dashboard** — wins/podiums/points leaderboard with a bar chart. The season
+* **Leaderboard** — wins/podiums/points leaderboard with a bar chart. The season
   range (From/To) has its own block; the statistic, race/season weighting,
   averaging and minimum-races/seasons controls sit just above the chart. The
   expandable **More Charts** block below the chart plots the selected metric
@@ -57,7 +57,7 @@ Then open <http://127.0.0.1:8000/>.
 
 GitHub Pages cannot run Django, so `manage.py export_static` renders every page
 into `_site` and writes compact JSON datasets in `_site/data`. The hosted copy
-keeps the Dashboard, Results and Drivers filters interactive by running the
+keeps the Leaderboard, Results and Drivers filters interactive by running the
 same aggregation and filtering rules in the browser
 (`static/js/static-app.js`). Query strings stay shareable: opening
 `/results/?race=sao` or `/?mode=point&average=1` applies the filters after the
@@ -116,7 +116,7 @@ results/
   race_names.py         offline Grand Prix name lookup
   data/race_names.json  season/round -> Grand Prix name
   views.py
-  templates/results/    Dashboard, results, race, standings, drivers
+  templates/results/    Leaderboard, results, race, standings, drivers
   management/commands/import_dumps.py
   management/commands/export_static.py  static GitHub Pages build
   templatetags/f1_extras.py

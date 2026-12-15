@@ -2394,38 +2394,65 @@
   function networkFromForm(form) {
     var hidden = form ? form.querySelector('input[name="driver"]') : null;
     var query = form ? form.querySelector('input[name="q"]') : null;
+    var yearFrom = form ? form.querySelector('input[name="year_from"]') : null;
+    var yearTo = form ? form.querySelector('input[name="year_to"]') : null;
     return {
       driver: hidden ? String(hidden.value || '').trim() : '',
-      q: query ? String(query.value || '').trim() : ''
+      q: query ? String(query.value || '').trim() : '',
+      year_from: yearFrom ? String(yearFrom.value || '').trim() : '',
+      year_to: yearTo ? String(yearTo.value || '').trim() : ''
     };
   }
 
-  function readNetworkState() {
+  function readNetworkState(meta) {
     var params = new URLSearchParams(window.location.search);
     var fromForm = networkFromForm(byId('network-form'));
+    var minYear = meta && meta.min_year ? Number(meta.min_year) : 1950;
+    var maxYear = meta && meta.max_year ? Number(meta.max_year) : minYear;
+    var yearFrom = paramInt(params, 'year_from', fromForm.year_from || minYear);
+    var yearTo = paramInt(params, 'year_to', fromForm.year_to || maxYear);
+    yearFrom = clamp(yearFrom, minYear, maxYear);
+    yearTo = clamp(yearTo, minYear, maxYear);
+    if (yearFrom > yearTo) {
+      var swap = yearFrom;
+      yearFrom = yearTo;
+      yearTo = swap;
+    }
     return {
       driver: paramString(params, 'driver') || fromForm.driver,
-      q: paramString(params, 'q') || fromForm.q
+      q: paramString(params, 'q') || fromForm.q,
+      year_from: yearFrom,
+      year_to: yearTo
     };
   }
 
   function syncNetworkForm(state, meta, driverId) {
     var form = byId('network-form');
+    var minYear = meta && meta.min_year ? Number(meta.min_year) : 1950;
+    var maxYear = meta && meta.max_year ? Number(meta.max_year) : minYear;
     if (form) {
       var hidden = form.querySelector('input[name="driver"]');
       var query = form.querySelector('input[name="q"]');
+      var yearFrom = form.querySelector('input[name="year_from"]');
+      var yearTo = form.querySelector('input[name="year_to"]');
       if (hidden) { hidden.value = driverId || ''; }
       if (query && driverId && meta && meta.driver_lookup) {
         query.value = meta.driver_lookup[driverId] || driverId;
       }
+      if (yearFrom) { yearFrom.value = String(state.year_from || minYear); }
+      if (yearTo) { yearTo.value = String(state.year_to || maxYear); }
     }
 
     var hint = byId('network-driver-hint');
     if (hint) {
       if (driverId && meta) {
         var name = (meta.driver_lookup && meta.driver_lookup[driverId]) || driverId;
+        var range = '';
+        if (state.year_from !== minYear || state.year_to !== maxYear) {
+          range = ' (' + esc(String(state.year_from)) + '–' + esc(String(state.year_to)) + ')';
+        }
         hint.innerHTML = '<p class="hint">Showing the network for <strong>' +
-          esc(name) + '</strong>.</p>';
+          esc(name) + '</strong>' + range + '.</p>';
       } else {
         hint.innerHTML = '';
       }
@@ -2435,7 +2462,11 @@
     if (reset) { reset.disabled = !driverId; }
     var clear = byId('network-clear-all');
     if (clear) {
-      clear.disabled = !(driverId || (state && state.q));
+      clear.disabled = !(driverId || (state && state.q) ||
+        (state && (state.year_from !== minYear || state.year_to !== maxYear)));
+    }
+    if (typeof syncYearRangeWidgets === 'function') {
+      syncYearRangeWidgets(form || document);
     }
   }
 
@@ -2443,6 +2474,7 @@
     var info = Object.create(null);
     var races = Object.create(null);
     var teamSeasons = Object.create(null);
+    var teamColors = Object.create(null);
     var representative = (meta && meta.representative_teams) || {};
 
     rows.forEach(function (row) {
@@ -2480,26 +2512,20 @@
       races[raceKey][key] = true;
 
       if (!row.team_id) { return; }
+      if (!teamColors[row.team_id]) {
+        teamColors[row.team_id] = teamColor(row.team_color, row.team_id);
+      }
       var teamKey = row.year + '|' + row.team_id;
       if (!teamSeasons[teamKey]) { teamSeasons[teamKey] = Object.create(null); }
       if (!teamSeasons[teamKey][key]) { teamSeasons[teamKey][key] = Object.create(null); }
       teamSeasons[teamKey][key][row.round] = true;
     });
 
-    var coDrivers = Object.create(null);
-    Object.keys(races).forEach(function (raceKey) {
-      var starters = Object.keys(races[raceKey]);
-      starters.forEach(function (key) {
-        if (!coDrivers[key]) { coDrivers[key] = Object.create(null); }
-        starters.forEach(function (other) {
-          if (other !== key) { coDrivers[key][other] = true; }
-        });
-      });
-    });
-
     var pairs = Object.create(null);
     Object.keys(teamSeasons).forEach(function (teamKey) {
-      var year = parseInt(teamKey.split('|')[0], 10);
+      var parts = teamKey.split('|');
+      var year = parseInt(parts[0], 10);
+      var teamId = parts.slice(1).join('|');
       var starters = teamSeasons[teamKey];
       var keys = Object.keys(starters).sort();
       var roundsByYear = (meta && meta.rounds_by_year) || {};
@@ -2529,11 +2555,14 @@
               a: left,
               b: right,
               weight: 0,
-              years: Object.create(null)
+              years: Object.create(null),
+              teamWeights: Object.create(null)
             };
           }
-          pair.weight += shared / seasonRounds;
+          var weight = shared / seasonRounds;
+          pair.weight += weight;
           pair.years[year] = true;
+          pair.teamWeights[teamId] = (pair.teamWeights[teamId] || 0) + weight;
         });
       });
     });
@@ -2555,24 +2584,65 @@
 
     var edges = Object.keys(pairs).sort().map(function (pairKey) {
       var pair = pairs[pairKey];
+      var teamId = '';
+      var best = -1;
+      Object.keys(pair.teamWeights || {}).forEach(function (candidate) {
+        var value = pair.teamWeights[candidate];
+        if (value > best || (value === best && candidate < teamId)) {
+          best = value;
+          teamId = candidate;
+        }
+      });
       return {
         a: pair.a,
         b: pair.b,
         weight: Math.round(pair.weight * 10000) / 10000,
         seasons: Object.keys(pair.years).map(function (year) {
           return parseInt(year, 10);
-        }).sort(function (left, right) { return left - right; })
+        }).sort(function (left, right) { return left - right; }),
+        team_id: teamId,
+        color: teamColors[teamId] || teamColor('', teamId || pair.a)
       };
     });
 
-    return { info: info, coDrivers: coDrivers, nodes: nodes, edges: edges };
+    return { info: info, nodes: nodes, edges: edges };
   }
 
-  function buildNetworkData(base, driverId, meta) {
+  function buildNetworkCoDrivers(rows, yearFrom, yearTo) {
+    var races = Object.create(null);
+    rows.forEach(function (row) {
+      var key = row.driver_id;
+      if (!key) { return; }
+      if (row.grid_position === null || row.grid_position === undefined || row.grid_position === '') {
+        return;
+      }
+      var year = parseInt(row.year, 10);
+      if (isFinite(yearFrom) && year < yearFrom) { return; }
+      if (isFinite(yearTo) && year > yearTo) { return; }
+      var raceKey = row.year + '|' + row.round;
+      if (!races[raceKey]) { races[raceKey] = Object.create(null); }
+      races[raceKey][key] = true;
+    });
+
+    var coDrivers = Object.create(null);
+    Object.keys(races).forEach(function (raceKey) {
+      var starters = Object.keys(races[raceKey]);
+      starters.forEach(function (key) {
+        if (!coDrivers[key]) { coDrivers[key] = Object.create(null); }
+        starters.forEach(function (other) {
+          if (other !== key) { coDrivers[key][other] = true; }
+        });
+      });
+    });
+    return coDrivers;
+  }
+
+  function buildNetworkData(base, driverId, meta, coDrivers) {
     if (!driverId || !base.info[driverId]) {
       return emptyNetworkData();
     }
-    var initial = Object.keys(base.coDrivers[driverId] || {});
+    var source = coDrivers || Object.create(null);
+    var initial = Object.keys(source[driverId] || {});
     if (initial.indexOf(driverId) === -1) { initial.push(driverId); }
     initial.sort();
     return {
@@ -2584,6 +2654,50 @@
     };
   }
 
+  function networkDriverYearsFromOptions(driverId) {
+    var element = byId('network-driver-options');
+    if (!element || !driverId) { return null; }
+    try {
+      var options = JSON.parse(element.textContent || '[]');
+      for (var i = 0; i < options.length; i += 1) {
+        var option = options[i];
+        if (option && option.value === driverId && option.first_year && option.last_year) {
+          return { min: Number(option.first_year), max: Number(option.last_year) };
+        }
+      }
+    } catch (error) { /* ignore */ }
+    return null;
+  }
+
+  function applyNetworkDriverBounds(driverId, resetValues) {
+    var range = document.querySelector('#network-form [data-year-range]');
+    if (!range) { return null; }
+    var globalMin = parseInt(range.dataset.globalMin || range.dataset.min, 10);
+    var globalMax = parseInt(range.dataset.globalMax || range.dataset.max, 10);
+    var years = networkDriverYearsFromOptions(driverId);
+    var min = years ? years.min : globalMin;
+    var max = years ? years.max : globalMax;
+    if (!isFinite(min) || !isFinite(max)) { return null; }
+    range.dataset.min = String(min);
+    range.dataset.max = String(max);
+    var from = byId(range.dataset.fromInput);
+    var to = byId(range.dataset.toInput);
+    if (from && to) {
+      if (resetValues) {
+        from.value = String(min);
+        to.value = String(max);
+      } else {
+        var fromValue = clamp(parseInt(from.value, 10) || min, min, max);
+        var toValue = clamp(parseInt(to.value, 10) || max, min, max);
+        if (fromValue > toValue) { fromValue = toValue; }
+        from.value = String(fromValue);
+        to.value = String(toValue);
+      }
+    }
+    syncYearRangeWidgets();
+    return { min: min, max: max };
+  }
+
   function initNetwork() {
     var form = byId('network-form');
     if (!form || !window.F1Network) {
@@ -2593,10 +2707,15 @@
     var meta = null;
     var rows = null;
     var base = null;
-    var state = readNetworkState();
+    var coDrivers = null;
+    var coDriversKey = '';
+    var state = readNetworkState(null);
 
     window.F1NetworkClearAll = function () {
-      state = { driver: '', q: '' };
+      var minYear = meta && meta.min_year ? Number(meta.min_year) : 1950;
+      var maxYear = meta && meta.max_year ? Number(meta.max_year) : minYear;
+      applyNetworkDriverBounds('', true);
+      state = { driver: '', q: '', year_from: minYear, year_to: maxYear };
       window.F1Network.init(emptyNetworkData());
       syncNetworkForm(state, meta, '');
       markReady();
@@ -2612,14 +2731,29 @@
       }
 
       if (!driverId || !rows) {
+        applyNetworkDriverBounds('', state.driver !== driverId);
         window.F1Network.init(emptyNetworkData());
         syncNetworkForm(state, meta, '');
         markReady();
         return;
       }
 
-      if (!base) { base = buildNetworkBase(rows, meta); }
-      var data = buildNetworkData(base, driverId, meta);
+      var bounds = applyNetworkDriverBounds(driverId, false);
+      var minYear = bounds ? bounds.min : (meta && meta.min_year ? Number(meta.min_year) : 1950);
+      var maxYear = bounds ? bounds.max : (meta && meta.max_year ? Number(meta.max_year) : minYear);
+      state.year_from = clamp(state.year_from, minYear, maxYear);
+      state.year_to = clamp(state.year_to, minYear, maxYear);
+      if (state.year_from > state.year_to) { state.year_from = state.year_to; }
+
+      if (!base) {
+        base = buildNetworkBase(rows, meta);
+      }
+      var rangeKey = String(state.year_from) + '|' + String(state.year_to);
+      if (!coDrivers || coDriversKey !== rangeKey) {
+        coDrivers = buildNetworkCoDrivers(rows, state.year_from, state.year_to);
+        coDriversKey = rangeKey;
+      }
+      var data = buildNetworkData(base, driverId, meta, coDrivers);
       if (!data.driver) {
         window.F1Network.init(emptyNetworkData());
         syncNetworkForm(state, meta, '');
@@ -2633,7 +2767,36 @@
     }
 
     function go(next) {
-      state = { driver: next.driver || '', q: next.q || '' };
+      var nextDriver = next.driver || '';
+      var minYear = meta && meta.min_year ? Number(meta.min_year) : 1950;
+      var maxYear = meta && meta.max_year ? Number(meta.max_year) : minYear;
+      if (nextDriver !== (state.driver || '')) {
+        applyNetworkDriverBounds(nextDriver, true);
+        next = networkFromForm(form);
+        nextDriver = next.driver || '';
+      } else {
+        var bounds = applyNetworkDriverBounds(nextDriver, false);
+        if (bounds) { minYear = bounds.min; maxYear = bounds.max; }
+      }
+      var activeBounds = applyNetworkDriverBounds(nextDriver, false);
+      if (activeBounds) { minYear = activeBounds.min; maxYear = activeBounds.max; }
+      var yearFrom = next.year_from === '' || next.year_from === undefined ? minYear : Number(next.year_from);
+      var yearTo = next.year_to === '' || next.year_to === undefined ? maxYear : Number(next.year_to);
+      if (!isFinite(yearFrom)) { yearFrom = minYear; }
+      if (!isFinite(yearTo)) { yearTo = maxYear; }
+      yearFrom = clamp(yearFrom, minYear, maxYear);
+      yearTo = clamp(yearTo, minYear, maxYear);
+      if (yearFrom > yearTo) {
+        var swap = yearFrom;
+        yearFrom = yearTo;
+        yearTo = swap;
+      }
+      state = {
+        driver: nextDriver,
+        q: next.q || '',
+        year_from: yearFrom,
+        year_to: yearTo
+      };
       render();
     }
 
@@ -2653,7 +2816,7 @@
       .then(function (values) {
         meta = values[0];
         rows = values[1];
-        state = readNetworkState();
+        state = readNetworkState(meta);
         render();
       })
       .catch(showError);
