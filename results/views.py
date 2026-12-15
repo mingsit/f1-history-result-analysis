@@ -1,3 +1,5 @@
+import json
+
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Max, Min, Q
 from django.http import Http404
@@ -143,6 +145,78 @@ def charts(request):
     return render(request, 'results/charts.html', {
         'active': 'charts',
         'summary': summary,
+    })
+
+
+def charts_driver_results(request):
+    """Per-race finish summary for a selected driver."""
+    summary = stats.dataset_summary()
+    if not summary['results']:
+        return render(request, 'results/empty.html', _empty_context())
+
+    driver_items = stats.entity_directory(group_by='driver')
+    by_key = {item['key']: item for item in driver_items}
+    driver_id = request.GET.get('driver') or ''
+    if driver_id not in by_key:
+        driver_id = ''
+    query = request.GET.get('q') or ''
+    if not driver_id and query:
+        needle = normalize_text(query)
+        match = next(
+            (
+                item
+                for item in driver_items
+                if normalize_text(item['name']) == needle
+                or normalize_text(item['key']) == needle
+            ),
+            None,
+        )
+        if match:
+            driver_id = match['key']
+
+    career = stats.driver_career(driver_id) if driver_id else None
+    if driver_id and career and not query:
+        query = career['name']
+
+    result_summary = None
+    if career:
+        result_summary = {
+            'driver': career['driver_id'],
+            'name': career['name'],
+            'color': career['color'],
+            'seasons': [
+                {
+                    'year': season['year'],
+                    'races': [
+                        {
+                            'round': race['round'],
+                            'name': race['race_name'],
+                            'position': race['position'],
+                            'points': race['points'],
+                            'status': race['status'],
+                        }
+                        for race in season.get('races', [])
+                    ],
+                }
+                for season in career.get('season_list', [])
+            ],
+        }
+
+    return render(request, 'results/charts_driver_results.html', {
+        'active': 'charts',
+        'summary': summary,
+        'driver': driver_id,
+        'driver_name': (career['name'] if career else ''),
+        'query': query,
+        'driver_options': sorted(
+            (
+                {'label': item['name'], 'value': item['key']}
+                for item in driver_items
+            ),
+            key=lambda option: option['label'].lower(),
+        ),
+        'result_summary': result_summary,
+        'result_summary_json': json.dumps(result_summary, ensure_ascii=False),
     })
 
 
@@ -823,9 +897,33 @@ def driver_detail(request, driver_id):
         'color': career['color'],
     }
 
+    result_summary = {
+        'driver': career['driver_id'],
+        'name': career['name'],
+        'color': career['color'],
+        'seasons': [
+            {
+                'year': season['year'],
+                'races': [
+                    {
+                        'round': race['round'],
+                        'name': race['race_name'],
+                        'position': race['position'],
+                        'points': race['points'],
+                        'status': race['status'],
+                    }
+                    for race in season.get('races', [])
+                ],
+            }
+            for season in career.get('season_list', [])
+        ],
+    }
+
     context = {
         'active': 'drivers',
         'career': career,
         'chart': chart,
+        'result_summary': result_summary,
+        'result_summary_json': json.dumps(result_summary, ensure_ascii=False),
     }
     return render(request, 'results/driver_detail.html', context)

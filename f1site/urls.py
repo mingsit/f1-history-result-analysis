@@ -10,6 +10,7 @@ urlpatterns = [
     path('charts/rolling-average/', views.charts_rolling_average, name='charts_rolling_average'),
     path('charts/network/', views.charts_network, name='charts_network'),
     path('charts/heatmap/', views.charts_heatmap, name='charts_heatmap'),
+    path('charts/driver-results/', views.charts_driver_results, name='charts_driver_results'),
     path('results/', views.results_list, name='results'),
     path('races/<int:year>/<int:round>/', views.race_detail, name='race_detail'),
     path('standings/', views.standings, name='standings'),

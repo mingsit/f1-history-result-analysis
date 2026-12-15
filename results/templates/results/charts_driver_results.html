@@ -1,0 +1,56 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Driver result summary · F1 Race Results{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Visual stories</p>
+    <h1><span class="accent">Driver result summary</span></h1>
+    <p class="lede">Pick a driver to see every race finish by season.</p>
+  </div>
+  <div class="hero-badges">
+    <div class="hero-badge"><strong>{{ summary.seasons }}</strong>seasons</div>
+    <div class="hero-badge"><strong>{{ summary.races }}</strong>races</div>
+    <div class="hero-badge"><strong>{{ summary.drivers }}</strong>drivers</div>
+  </div>
+</section>
+
+<div class="card">
+  <form method="get" class="controls" id="driver-results-form" data-ajax-main="1">
+    <div class="field grow">
+      <label for="driver-results-q">Driver</label>
+      <input type="text" name="q" id="driver-results-q" value="{{ query }}" placeholder="Type to search a driver…" list="driver-results-list" data-driver-picker="driver-results-options" data-value-for="driver-results-driver" autocomplete="off">
+      <datalist id="driver-results-list"></datalist>
+      <input type="hidden" name="driver" id="driver-results-driver" value="{{ driver }}">
+    </div>
+    <button class="btn" type="submit">Show results</button>
+  </form>
+  <div id="driver-results-hint">
+    {% if driver %}
+      <p class="hint">Showing race results for <strong>{{ driver_name|default:driver }}</strong>.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card" id="driver-results-card">
+  <div class="card-head">
+    <div>
+      <h2>Race finishes by season</h2>
+      <p id="driver-results-sub">{% if not driver_name %}Select a driver above to build the chart.{% endif %}</p>
+    </div>
+    <span class="pill" id="driver-results-count">{% if result_summary %}{{ result_summary.seasons|length }} seasons{% else %}0 seasons{% endif %}</span>
+  </div>
+  <div id="driver-results-chart" class="driver-results-chart"></div>
+  <div class="result-summary-legend">
+    <span class="legend-item"><span class="legend-swatch pos-p1"></span>P1</span>
+    <span class="legend-item"><span class="legend-swatch pos-p2"></span>P2</span>
+    <span class="legend-item"><span class="legend-swatch pos-p3"></span>P3</span>
+    <span class="legend-item"><span class="legend-swatch pos-points"></span>Points</span>
+    <span class="legend-item"><span class="legend-swatch pos-nopoints"></span>No points / DNF / DSQ</span>
+  </div>
+</div>
+
+{{ driver_options|json_script:"driver-results-options" }}
+{{ result_summary|json_script:"driver-results-data" }}
+{% endblock %}

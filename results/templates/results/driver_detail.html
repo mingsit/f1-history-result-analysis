@@ -126,6 +126,25 @@
 <div class="card">
   <div class="card-head">
     <div>
+      <h2>Race result summary</h2>
+    </div>
+    <span class="pill" style="--team-color: {{ career.color }}">{{ career.seasons }} seasons</span>
+  </div>
+  <div id="driver-result-summary-chart" class="driver-results-chart"></div>
+  <div class="result-summary-legend">
+    <span class="legend-item"><span class="legend-swatch pos-p1"></span>P1</span>
+    <span class="legend-item"><span class="legend-swatch pos-p2"></span>P2</span>
+    <span class="legend-item"><span class="legend-swatch pos-p3"></span>P3</span>
+    <span class="legend-item"><span class="legend-swatch pos-points"></span>Points</span>
+    <span class="legend-item"><span class="legend-swatch pos-nopoints"></span>No points / DNF / DSQ</span>
+  </div>
+</div>
+
+{{ result_summary|json_script:"driver-result-summary-data" }}
+
+<div class="card">
+  <div class="card-head">
+    <div>
       <h2>Latest season · {{ career.latest_year }}</h2>
       <p>Every Grand Prix result from the driver's most recent active season.</p>
     </div>

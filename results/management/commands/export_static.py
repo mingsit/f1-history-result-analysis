@@ -229,6 +229,11 @@ class Command(BaseCommand):
             self.render('/charts/heatmap/'),
             page='charts-heatmap',
         )
+        self.write_page(
+            'charts/driver-results/index.html',
+            self.render('/charts/driver-results/'),
+            page='charts-driver-results',
+        )
         self.write_page('results/index.html', self.render('/results/'), page='results')
         self.write_page('drivers/index.html', self.render('/drivers/'), page='drivers')
 

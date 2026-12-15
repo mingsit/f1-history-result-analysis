@@ -888,6 +888,7 @@ def driver_career(driver_id):
                 'points': 0.0,
                 'rounds': set(),
                 'round_positions': {},
+                'round_rows': {},
                 'best_finish': None,
             }
             seasons[row['year']] = season
@@ -897,6 +898,12 @@ def driver_career(driver_id):
             best = season['round_positions'].get(row['round'])
             if best is None or row['position'] < best:
                 season['round_positions'][row['round']] = row['position']
+        previous = season['round_rows'].get(row['round'])
+        if previous is None or (
+            row['position'] is not None
+            and (previous['position'] is None or row['position'] < previous['position'])
+        ):
+            season['round_rows'][row['round']] = row
         if row['position'] == 1:
             season['wins'] += 1
         if row['position'] is not None and row['position'] <= 3:
@@ -926,8 +933,23 @@ def driver_career(driver_id):
         season['win_pct'] = round((season['wins'] / starts * 100), 3) if starts else 0.0
         season['podium_pct'] = round((season['podiums'] / starts * 100), 3) if starts else 0.0
         season['position'] = year_positions.get((year, driver_id))
+
+        race_results = []
+        for round_number in sorted(season.get('round_rows', {})):
+            row = season['round_rows'][round_number]
+            race_results.append({
+                'round': round_number,
+                'race_name': row['race_name'] or f'Round {round_number}',
+                'position': row['position'],
+                'classified_position': row['classified_position'],
+                'points': row['points'] or 0.0,
+                'status': row['status'] or '',
+            })
+        season['races'] = race_results
+
         season.pop('rounds', None)
         season.pop('round_positions', None)
+        season.pop('round_rows', None)
         season_list.append(season)
 
     # Cross-check with the official champions list (results/data/WDC.csv).

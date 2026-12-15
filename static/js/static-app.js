@@ -2823,6 +2823,134 @@
   }
 
   /* -------------------------------------------------------------- bootstrap */
+  function buildDriverResultSummary(rows, meta, driverId) {
+    if (!driverId) { return null; }
+    var byYear = Object.create(null);
+    rows.forEach(function (row) {
+      if (row.driver_id !== driverId) { return; }
+      var year = parseInt(row.year, 10);
+      if (!isFinite(year)) { return; }
+      if (!byYear[year]) { byYear[year] = Object.create(null); }
+      var round = parseInt(row.round, 10);
+      var previous = byYear[year][round];
+      var pos = row.position === null || row.position === undefined || row.position === '' ? null : parseInt(row.position, 10);
+      if (previous === undefined || (pos !== null && (previous.position === null || pos < previous.position))) {
+        byYear[year][round] = {
+          round: round,
+          name: row.race_name || ('Round ' + round),
+          position: pos,
+          points: Number(row.points) || 0,
+          status: row.status || ''
+        };
+      }
+    });
+    var years = Object.keys(byYear).map(function (y) { return parseInt(y, 10); }).sort(function (a, b) { return a - b; });
+    if (!years.length) { return null; }
+    return {
+      driver: driverId,
+      name: (meta && meta.driver_lookup && meta.driver_lookup[driverId]) || driverId,
+      seasons: years.map(function (year) {
+        var rounds = Object.keys(byYear[year]).map(function (r) { return parseInt(r, 10); }).sort(function (a, b) { return a - b; });
+        return {
+          year: year,
+          races: rounds.map(function (round) { return byYear[year][round]; })
+        };
+      })
+    };
+  }
+
+  function initDriverResults() {
+    var form = byId('driver-results-form');
+    var target = byId('driver-results-chart');
+    if (!form || !target || !window.F1DriverResults) { return; }
+
+    var meta = null;
+    var rows = null;
+    var state = (function () {
+      var params = new URLSearchParams(window.location.search);
+      var hidden = form.querySelector('input[name="driver"]');
+      var query = form.querySelector('input[name="q"]');
+      return {
+        driver: paramString(params, 'driver') || (hidden ? String(hidden.value || '').trim() : ''),
+        q: paramString(params, 'q') || (query ? String(query.value || '').trim() : '')
+      };
+    })();
+
+    function sync(driverId) {
+      var hidden = form.querySelector('input[name="driver"]');
+      var query = form.querySelector('input[name="q"]');
+      if (hidden) { hidden.value = driverId || ''; }
+      if (query && driverId && meta && meta.driver_lookup) {
+        query.value = meta.driver_lookup[driverId] || driverId;
+      }
+      var hint = byId('driver-results-hint');
+      if (hint) {
+        if (driverId && meta) {
+          var name = (meta.driver_lookup && meta.driver_lookup[driverId]) || driverId;
+          hint.innerHTML = '<p class="hint">Showing race results for <strong>' + esc(name) + '</strong>.</p>';
+        } else {
+          hint.innerHTML = '';
+        }
+      }
+      var sub = byId('driver-results-sub');
+      if (sub) {
+        sub.textContent = driverId ? '' : 'Select a driver above to build the chart.';
+      }
+      var count = byId('driver-results-count');
+      if (count) {
+        var n = (driverId && currentSummary && currentSummary.seasons) ? currentSummary.seasons.length : 0;
+        count.textContent = n + ' season' + (n === 1 ? '' : 's');
+      }
+    }
+
+    var currentSummary = null;
+
+    function render() {
+      var driverId = state.driver;
+      if (!driverId && state.q && meta) {
+        var needle = norm(state.q);
+        var match = (meta.driver_index || []).find(function (item) {
+          return norm(item.name) === needle || norm(item.key) === needle;
+        });
+        if (match) { driverId = match.key; }
+      }
+      if (driverId && meta && meta.driver_lookup && !meta.driver_lookup[driverId]) {
+        driverId = '';
+      }
+      currentSummary = (driverId && rows) ? buildDriverResultSummary(rows, meta, driverId) : null;
+      window.F1DriverResults.render(target, currentSummary);
+      sync(driverId);
+      markReady();
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var hidden = form.querySelector('input[name="driver"]');
+      var query = form.querySelector('input[name="q"]');
+      state = {
+        driver: hidden ? String(hidden.value || '').trim() : '',
+        q: query ? String(query.value || '').trim() : ''
+      };
+      render();
+    });
+
+    var hiddenInput = form.querySelector('input[name="driver"]');
+    if (hiddenInput) {
+      hiddenInput.addEventListener('change', function () {
+        state.driver = String(hiddenInput.value || '').trim();
+        render();
+      });
+    }
+
+    Promise.all([loadJSON('meta.json'), loadJSON('results.json')])
+      .then(function (values) {
+        meta = values[0];
+        rows = values[1];
+        render();
+      })
+      .catch(showError);
+  }
+
   function init() {
     if (pageName === 'results') {
       initResults();
@@ -2836,6 +2964,8 @@
       initHeatmap();
     } else if (pageName === 'charts-network') {
       initNetwork();
+    } else if (pageName === 'charts-driver-results') {
+      initDriverResults();
     }
   }
 

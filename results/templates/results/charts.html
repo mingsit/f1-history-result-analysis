@@ -8,7 +8,7 @@
   <div class="hero-copy">
     <p class="eyebrow">Visual stories</p>
     <h1><span class="accent">Charts</span> from the results archive</h1>
-    <p class="lede">Three views of Formula 1 history: rolling form, the teammate network, and the grid-to-finish heatmap.</p>
+    <p class="lede">Four views of Formula 1 history: rolling form, the teammate network, the grid-to-finish heatmap, and a driver’s race-by-race results.</p>
   </div>
   <div class="hero-badges">
     <div class="hero-badge"><strong>{{ summary.seasons }}</strong>seasons</div>
@@ -51,6 +51,18 @@
       <h2>Grid heatmap</h2>
       <p>Filter the race archive like the Results page, then see where each grid slot tends to finish. Darker cells hold more classified entries.</p>
       <span class="chart-hub-cta">Open the heatmap →</span>
+    </div>
+  </a>
+
+  <a class="chart-hub-card" href="{% url 'charts_driver_results' %}">
+    <figure class="chart-hub-preview">
+      <img src="{% static 'img/chart-driver-results.svg' %}" alt="Driver race results summary preview">
+    </figure>
+    <div class="chart-hub-body">
+      <span class="chart-hub-kicker">Season by season</span>
+      <h2>Driver results</h2>
+      <p>Pick a driver to see every race finish by season. Each cell is one race, coloured by podium, points, or no-score result.</p>
+      <span class="chart-hub-cta">Open driver results →</span>
     </div>
   </a>
 </div>

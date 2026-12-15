@@ -1305,6 +1305,7 @@
     // Running the server-style AJAX swap there would overwrite those results.
     if (isStaticBuild()) { return; }
     if (window.F1InitPickers) { window.F1InitPickers(); }
+    if (window.F1DriverResults && window.F1DriverResults.init) { window.F1DriverResults.init(); }
     document.querySelectorAll('form[data-ajax-main]').forEach(function (form) {
       if (form.dataset.ajaxBound === '1') return;
       form.dataset.ajaxBound = '1';
@@ -2288,6 +2289,96 @@
   function setData(data) {
     initNetwork(data || emptyData());
   }
+})();
+
+/* Driver race-result summary chart (season rows x race cells). */
+(function () {
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function cellClass(race) {
+    var pos = race ? race.position : null;
+    if (pos === 1) { return 'is-p1'; }
+    if (pos === 2) { return 'is-p2'; }
+    if (pos === 3) { return 'is-p3'; }
+    var pts = Number(race && race.points) || 0;
+    if (pts > 0) { return 'is-points'; }
+    return 'is-nopoints';
+  }
+
+  function raceTitle(seasonYear, race) {
+    var name = race.name || ('Round ' + race.round);
+    var result = race.position ? ('P' + race.position) : (race.status || 'DNF');
+    var pts = (Number(race.points) || 0);
+    return seasonYear + ' R' + race.round + ' · ' + name + ': ' + result + (pts ? (' (' + pts + ' pts)') : '');
+  }
+
+  function raceHref(year, round) {
+    var base = String(window.F1_BASE || '').replace(/\/+$/, '');
+    return base + '/races/' + encodeURIComponent(String(year)) + '/' + encodeURIComponent(String(round)) + '/';
+  }
+
+  function render(target, data) {
+    if (!target) { return; }
+    if (!data || !data.seasons || !data.seasons.length) {
+      target.innerHTML = '<div class="no-data">Select a driver to show race results.</div>';
+      return;
+    }
+    var seasons = data.seasons.slice().sort(function (a, b) { return a.year - b.year; });
+    var maxRaces = 0;
+    seasons.forEach(function (season) {
+      maxRaces = Math.max(maxRaces, (season.races || []).length);
+    });
+    var html = '<div class="result-summary-wrap"><table class="result-summary-table"><tbody>';
+    seasons.forEach(function (season) {
+      var races = (season.races || []).slice().sort(function (a, b) {
+        return (a.round || 0) - (b.round || 0);
+      });
+      html += '<tr><th class="season-col">' + esc(season.year) + '</th>';
+      for (var r = 0; r < maxRaces; r += 1) {
+        var race = races[r];
+        if (!race) {
+          html += '<td class="result-cell empty" aria-label="No race"></td>';
+          continue;
+        }
+        html += '<td class="result-cell ' + cellClass(race) + '" title="' + esc(raceTitle(season.year, race)) + '">' +
+          '<a class="result-cell-link" href="' + esc(raceHref(season.year, race.round)) + '" target="_blank" rel="noopener" aria-label="' + esc(raceTitle(season.year, race)) + '"></a></td>';
+      }
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    target.innerHTML = html;
+  }
+
+  function readData(ids) {
+    for (var i = 0; i < ids.length; i += 1) {
+      var el = document.getElementById(ids[i]);
+      if (!el) { continue; }
+      try { return JSON.parse(el.textContent || 'null'); } catch (error) { return null; }
+    }
+    return null;
+  }
+
+  function init() {
+    var targets = [
+      { target: 'driver-results-chart', data: ['driver-results-data'] },
+      { target: 'driver-result-summary-chart', data: ['driver-result-summary-data'] }
+    ];
+    targets.forEach(function (item) {
+      var target = document.getElementById(item.target);
+      if (!target) { return; }
+      render(target, readData(item.data));
+    });
+  }
+
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); }
+  else { init(); }
+  window.F1DriverResults = { render: render, init: init };
 })();
 
 /* Dual-thumb season range slider. */
