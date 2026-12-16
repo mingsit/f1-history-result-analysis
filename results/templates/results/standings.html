@@ -23,10 +23,20 @@
   </form>
 </div>
 
+{% if year > 2020 or year >= 2019 and year <= 2024 or year <= 1990 %}
 <div class="notice">
+  {% if year > 2020 %}
   <strong>Grand Prix results only.</strong>
   Sprint and Sprint Qualifying results are not included in these standings.
+  {% endif %}
+  {% if year >= 2019 and year <= 2024 %}
+  <strong{% if year > 2020 %} style="display:block; margin-top: 6px;"{% endif %}>Fastest lap point is not taken into account.</strong>
+  {% endif %}
+  {% if year <= 1990 %}
+  <strong>Drop score is not taken into account.</strong>
+  {% endif %}
 </div>
+{% endif %}
 
 {% if champion %}
   <div class="champion-card">

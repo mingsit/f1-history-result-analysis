@@ -152,7 +152,7 @@ def _team_result_summary(team_id):
     """Per-season race results for a team: best/worst car per race."""
     rows = RaceResult.objects.filter(team_id=team_id).order_by('year', 'round', 'position').values(
         'year', 'round', 'race_name', 'team_name', 'team_color',
-        'position', 'points', 'status',
+        'position', 'points', 'status', 'driver_name',
     )
     rows = list(rows)
     if not rows:
@@ -171,6 +171,7 @@ def _team_result_summary(team_id):
             'position': row['position'],
             'points': row['points'] or 0.0,
             'status': row['status'] or '',
+            'driver_name': row['driver_name'] or '',
         })
     seasons = []
     for year in sorted(by_year):
@@ -184,7 +185,9 @@ def _team_result_summary(team_id):
                 return (1, 0) if pos is None else (0, pos)
             entries_sorted = sorted(entries, key=key)
             best = entries_sorted[0] if entries_sorted else None
-            worst = entries_sorted[-1] if len(entries_sorted) > 1 else (entries_sorted[0] if entries_sorted else None)
+            # "Worse" result = the team's second car/result (second-best), not the
+            # absolute worst among many entries (e.g. 1950s privateer Ferraris).
+            worst = entries_sorted[1] if len(entries_sorted) > 1 else (entries_sorted[0] if entries_sorted else None)
             races.append({
                 'round': rnd,
                 'name': race['name'],

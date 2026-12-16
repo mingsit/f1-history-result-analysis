@@ -2323,11 +2323,13 @@
     return 'is-nopoints';
   }
 
-  function raceTitle(seasonYear, race) {
-    var name = race.name || ('Round ' + race.round);
-    var result = race.position ? ('P' + race.position) : (race.status || 'DNF');
-    var pts = (Number(race.points) || 0);
-    return seasonYear + ' R' + race.round + ' · ' + name + ': ' + result + (pts ? (' (' + pts + ' pts)') : '');
+  function raceTitle(seasonYear, race, entry) {
+    var e = entry || race || {};
+    var name = (race && race.name) || ('Round ' + (race && race.round));
+    var result = e.position ? ('P' + e.position) : (e.status || 'DNF');
+    var pts = (Number(e.points) || 0);
+    var driver = e.driver_name ? (' - ' + e.driver_name) : '';
+    return seasonYear + ' R' + (race && race.round) + ' · ' + name + ': ' + result + (pts ? (' (' + pts + ' pts)') : '') + driver;
   }
 
   function raceHref(year, round) {
@@ -2339,8 +2341,9 @@
     if (!race || !entry) {
       return '<td class="result-cell empty" aria-label="No race"></td>';
     }
-    return '<td class="result-cell ' + cellClass(entry) + '" title="' + esc(raceTitle(seasonYear, race)) + '">' +
-      '<a class="result-cell-link" href="' + esc(raceHref(seasonYear, race.round)) + '" target="_blank" rel="noopener" aria-label="' + esc(raceTitle(seasonYear, race)) + '"></a></td>';
+    var title = raceTitle(seasonYear, race, entry);
+    return '<td class="result-cell ' + cellClass(entry) + '" title="' + esc(title) + '">' +
+      '<a class="result-cell-link" href="' + esc(raceHref(seasonYear, race.round)) + '" target="_blank" rel="noopener" aria-label="' + esc(title) + '"></a></td>';
   }
 
   function render(target, data) {

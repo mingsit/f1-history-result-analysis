@@ -2880,7 +2880,8 @@
       byYear[year][round].entries.push({
         position: pos,
         points: Number(row.points) || 0,
-        status: row.status || ''
+        status: row.status || '',
+        driver_name: row.driver_name || ''
       });
     });
     var years = Object.keys(byYear).map(function (y) { return parseInt(y, 10); }).sort(function (a, b) { return a - b; });
@@ -2905,7 +2906,9 @@
               return ka[1] - kb[1];
             });
             var best = entries.length ? entries[0] : null;
-            var worst = entries.length > 1 ? entries[entries.length - 1] : (entries.length ? entries[0] : null);
+            // "Worse" result = the team's second car/result (second-best), not the
+            // absolute worst among many entries (e.g. 1950s privateer Ferraris).
+            var worst = entries.length > 1 ? entries[1] : (entries.length ? entries[0] : null);
             return { round: race.round, name: race.name, best: best, worst: worst };
           })
         };
