@@ -148,20 +148,81 @@ def charts(request):
     })
 
 
-def charts_driver_results(request):
-    """Per-race finish summary for a selected driver."""
+def _team_result_summary(team_id):
+    """Per-season race results for a team: best/worst car per race."""
+    rows = RaceResult.objects.filter(team_id=team_id).order_by('year', 'round', 'position').values(
+        'year', 'round', 'race_name', 'team_name', 'team_color',
+        'position', 'points', 'status',
+    )
+    rows = list(rows)
+    if not rows:
+        return None
+    by_year = {}
+    for row in rows:
+        year = row['year']
+        by_year.setdefault(year, {})
+        rnd = row['round']
+        race = by_year[year].setdefault(rnd, {
+            'round': rnd,
+            'name': row['race_name'] or f'Round {rnd}',
+            'entries': [],
+        })
+        race['entries'].append({
+            'position': row['position'],
+            'points': row['points'] or 0.0,
+            'status': row['status'] or '',
+        })
+    seasons = []
+    for year in sorted(by_year):
+        races = []
+        for rnd in sorted(by_year[year]):
+            race = by_year[year][rnd]
+            entries = race['entries']
+            # sort by position (None last), then points desc
+            def key(e):
+                pos = e['position']
+                return (1, 0) if pos is None else (0, pos)
+            entries_sorted = sorted(entries, key=key)
+            best = entries_sorted[0] if entries_sorted else None
+            worst = entries_sorted[-1] if len(entries_sorted) > 1 else (entries_sorted[0] if entries_sorted else None)
+            races.append({
+                'round': rnd,
+                'name': race['name'],
+                'best': best,
+                'worst': worst,
+            })
+        seasons.append({'year': year, 'races': races})
+    last = rows[-1]
+    return {
+        'team': team_id,
+        'name': last['team_name'] or team_id,
+        'color': stats.team_color(last['team_color'], team_id),
+        'mode': 'team',
+        'seasons': seasons,
+    }
+
+
+def charts_results_by_season(request):
+    """Per-race finish summary for a selected driver or team."""
     summary = stats.dataset_summary()
     if not summary['results']:
         return render(request, 'results/empty.html', _empty_context())
 
     driver_items = stats.entity_directory(group_by='driver')
-    by_key = {item['key']: item for item in driver_items}
+    team_items = stats.entity_directory(group_by='team')
+    driver_by_key = {item['key']: item for item in driver_items}
+    team_by_key = {item['key']: item for item in team_items}
+
+    filter_type = (request.GET.get('type') or 'driver').strip().lower()
+    if filter_type not in ('driver', 'team'):
+        filter_type = 'driver'
+
     driver_id = request.GET.get('driver') or ''
-    if driver_id not in by_key:
+    if driver_id not in driver_by_key:
         driver_id = ''
-    query = request.GET.get('q') or ''
-    if not driver_id and query:
-        needle = normalize_text(query)
+    driver_query = request.GET.get('q') or ''
+    if not driver_id and driver_query:
+        needle = normalize_text(driver_query)
         match = next(
             (
                 item
@@ -174,9 +235,40 @@ def charts_driver_results(request):
         if match:
             driver_id = match['key']
 
+    team_id = request.GET.get('team') or ''
+    if team_id not in team_by_key:
+        team_id = ''
+    team_query = request.GET.get('team_q') or ''
+    if not team_id and team_query:
+        needle = normalize_text(team_query)
+        match = next(
+            (
+                item
+                for item in team_items
+                if normalize_text(item['name']) == needle
+                or normalize_text(item['key']) == needle
+            ),
+            None,
+        )
+        if match:
+            team_id = match['key']
+
+    # only 1 filter active
+    if filter_type == 'team':
+        driver_id = ''
+        driver_query = ''
+    else:
+        team_id = ''
+        team_query = ''
+        filter_type = 'driver'
+
     career = stats.driver_career(driver_id) if driver_id else None
-    if driver_id and career and not query:
-        query = career['name']
+    if driver_id and career and not driver_query:
+        driver_query = career['name']
+
+    team_summary = _team_result_summary(team_id) if team_id else None
+    if team_id and team_summary and not team_query:
+        team_query = team_summary['name']
 
     result_summary = None
     if career:
@@ -184,6 +276,7 @@ def charts_driver_results(request):
             'driver': career['driver_id'],
             'name': career['name'],
             'color': career['color'],
+            'mode': 'driver',
             'seasons': [
                 {
                     'year': season['year'],
@@ -201,17 +294,37 @@ def charts_driver_results(request):
                 for season in career.get('season_list', [])
             ],
         }
+    elif team_summary:
+        result_summary = team_summary
 
-    return render(request, 'results/charts_driver_results.html', {
+    selected_name = ''
+    if filter_type == 'team' and team_summary:
+        selected_name = team_summary['name']
+    elif career:
+        selected_name = career['name']
+
+    return render(request, 'results/charts_results_by_season.html', {
         'active': 'charts',
         'summary': summary,
+        'filter_type': filter_type,
         'driver': driver_id,
         'driver_name': (career['name'] if career else ''),
-        'query': query,
+        'query': driver_query,
+        'team': team_id,
+        'team_name': (team_summary['name'] if team_summary else ''),
+        'team_query': team_query,
+        'selected_name': selected_name,
         'driver_options': sorted(
             (
                 {'label': item['name'], 'value': item['key']}
                 for item in driver_items
+            ),
+            key=lambda option: option['label'].lower(),
+        ),
+        'team_options': sorted(
+            (
+                {'label': item['name'], 'value': item['key']}
+                for item in team_items
             ),
             key=lambda option: option['label'].lower(),
         ),

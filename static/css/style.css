@@ -1427,6 +1427,14 @@ code { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
   width: max-content;
   font-size: 12px;
 }
+.result-summary-table tr.season-gap-row > td {
+  padding: 0;
+  height: 0;
+  line-height: 0;
+  font-size: 0;
+  border: 0;
+  background: transparent;
+}
 .result-summary-table th,
 .result-summary-table td { padding: 0; text-align: center; vertical-align: middle; }
 .result-summary-table thead th {

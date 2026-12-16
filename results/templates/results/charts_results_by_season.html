@@ -1,13 +1,13 @@
 ﻿{% extends "base.html" %}
 
-{% block title %}Driver result summary · F1 Race Results{% endblock %}
+{% block title %}Results by season · F1 Race Results{% endblock %}
 
 {% block content %}
 <section class="hero">
   <div class="hero-copy">
     <p class="eyebrow">Visual stories</p>
-    <h1><span class="accent">Driver result summary</span></h1>
-    <p class="lede">Pick a driver to see every race finish by season.</p>
+    <h1><span class="accent">Results by season</span></h1>
+    <p class="lede">Pick a driver or team to see race finishes by season.</p>
   </div>
   <div class="hero-badges">
     <div class="hero-badge"><strong>{{ summary.seasons }}</strong>seasons</div>
@@ -18,17 +18,30 @@
 
 <div class="card">
   <form method="get" class="controls" id="driver-results-form" data-ajax-main="1">
-    <div class="field grow">
+    <div class="field">
+      <label for="driver-results-type">Filter</label>
+      <select name="type" id="driver-results-type">
+        <option value="driver" {% if filter_type == 'driver' %}selected{% endif %}>Driver</option>
+        <option value="team" {% if filter_type == 'team' %}selected{% endif %}>Team</option>
+      </select>
+    </div>
+    <div class="field grow" id="driver-results-driver-field" {% if filter_type == 'team' %}style="display:none"{% endif %}>
       <label for="driver-results-q">Driver</label>
       <input type="text" name="q" id="driver-results-q" value="{{ query }}" placeholder="Type to search a driver…" list="driver-results-list" data-driver-picker="driver-results-options" data-value-for="driver-results-driver" autocomplete="off">
       <datalist id="driver-results-list"></datalist>
       <input type="hidden" name="driver" id="driver-results-driver" value="{{ driver }}">
     </div>
+    <div class="field grow" id="driver-results-team-field" {% if filter_type != 'team' %}style="display:none"{% endif %}>
+      <label for="driver-results-team-q">Team</label>
+      <input type="text" name="team_q" id="driver-results-team-q" value="{{ team_query }}" placeholder="Type to search a team…" list="driver-results-team-list" data-driver-picker="driver-results-team-options" data-value-for="driver-results-team" autocomplete="off">
+      <datalist id="driver-results-team-list"></datalist>
+      <input type="hidden" name="team" id="driver-results-team" value="{{ team }}">
+    </div>
     <button class="btn" type="submit">Show results</button>
   </form>
   <div id="driver-results-hint">
-    {% if driver %}
-      <p class="hint">Showing race results for <strong>{{ driver_name|default:driver }}</strong>.</p>
+    {% if selected_name %}
+      <p class="hint">Showing race results for <strong>{{ selected_name }}</strong>.</p>
     {% endif %}
   </div>
 </div>
@@ -37,7 +50,7 @@
   <div class="card-head">
     <div>
       <h2>Race finishes by season</h2>
-      <p id="driver-results-sub">{% if not driver_name %}Select a driver above to build the chart.{% endif %}</p>
+      <p id="driver-results-sub">{% if not selected_name %}Select a driver or team above to build the chart.{% endif %}</p>
     </div>
     <span class="pill" id="driver-results-count">{% if result_summary %}{{ result_summary.seasons|length }} seasons{% else %}0 seasons{% endif %}</span>
   </div>
@@ -52,5 +65,6 @@
 </div>
 
 {{ driver_options|json_script:"driver-results-options" }}
+{{ team_options|json_script:"driver-results-team-options" }}
 {{ result_summary|json_script:"driver-results-data" }}
 {% endblock %}

@@ -2849,11 +2849,65 @@
     return {
       driver: driverId,
       name: (meta && meta.driver_lookup && meta.driver_lookup[driverId]) || driverId,
+      mode: 'driver',
       seasons: years.map(function (year) {
         var rounds = Object.keys(byYear[year]).map(function (r) { return parseInt(r, 10); }).sort(function (a, b) { return a - b; });
         return {
           year: year,
           races: rounds.map(function (round) { return byYear[year][round]; })
+        };
+      })
+    };
+  }
+
+  function buildTeamResultSummary(rows, meta, teamId) {
+    if (!teamId) { return null; }
+    var byYear = Object.create(null);
+    rows.forEach(function (row) {
+      if (row.team_id !== teamId) { return; }
+      var year = parseInt(row.year, 10);
+      var round = parseInt(row.round, 10);
+      if (!isFinite(year) || !isFinite(round)) { return; }
+      if (!byYear[year]) { byYear[year] = Object.create(null); }
+      if (!byYear[year][round]) {
+        byYear[year][round] = {
+          round: round,
+          name: row.race_name || ('Round ' + round),
+          entries: []
+        };
+      }
+      var pos = row.position === null || row.position === undefined || row.position === '' ? null : parseInt(row.position, 10);
+      byYear[year][round].entries.push({
+        position: pos,
+        points: Number(row.points) || 0,
+        status: row.status || ''
+      });
+    });
+    var years = Object.keys(byYear).map(function (y) { return parseInt(y, 10); }).sort(function (a, b) { return a - b; });
+    if (!years.length) { return null; }
+    function entrySortKey(e) {
+      return e.position === null ? [1, 0] : [0, e.position];
+    }
+    return {
+      team: teamId,
+      name: (meta && meta.team_lookup && meta.team_lookup[teamId]) || teamId,
+      mode: 'team',
+      seasons: years.map(function (year) {
+        var rounds = Object.keys(byYear[year]).map(function (r) { return parseInt(r, 10); }).sort(function (a, b) { return a - b; });
+        return {
+          year: year,
+          races: rounds.map(function (round) {
+            var race = byYear[year][round];
+            var entries = race.entries.slice().sort(function (a, b) {
+              var ka = entrySortKey(a);
+              var kb = entrySortKey(b);
+              if (ka[0] !== kb[0]) { return ka[0] - kb[0]; }
+              return ka[1] - kb[1];
+            });
+            var best = entries.length ? entries[0] : null;
+            var worst = entries.length > 1 ? entries[entries.length - 1] : (entries.length ? entries[0] : null);
+            return { round: race.round, name: race.name, best: best, worst: worst };
+          })
         };
       })
     };
@@ -2868,44 +2922,76 @@
     var rows = null;
     var state = (function () {
       var params = new URLSearchParams(window.location.search);
-      var hidden = form.querySelector('input[name="driver"]');
-      var query = form.querySelector('input[name="q"]');
+      var typeEl = form.querySelector('[name="type"]');
+      var driverHidden = form.querySelector('input[name="driver"]');
+      var driverQuery = form.querySelector('input[name="q"]');
+      var teamHidden = form.querySelector('input[name="team"]');
+      var teamQuery = form.querySelector('input[name="team_q"]');
+      var type = paramString(params, 'type') || (typeEl ? String(typeEl.value || 'driver') : 'driver');
+      if (type !== 'team' && type !== 'driver') { type = 'driver'; }
       return {
-        driver: paramString(params, 'driver') || (hidden ? String(hidden.value || '').trim() : ''),
-        q: paramString(params, 'q') || (query ? String(query.value || '').trim() : '')
+        type: type,
+        driver: paramString(params, 'driver') || (driverHidden ? String(driverHidden.value || '').trim() : ''),
+        q: paramString(params, 'q') || (driverQuery ? String(driverQuery.value || '').trim() : ''),
+        team: paramString(params, 'team') || (teamHidden ? String(teamHidden.value || '').trim() : ''),
+        team_q: paramString(params, 'team_q') || (teamQuery ? String(teamQuery.value || '').trim() : '')
       };
     })();
 
-    function sync(driverId) {
-      var hidden = form.querySelector('input[name="driver"]');
-      var query = form.querySelector('input[name="q"]');
-      if (hidden) { hidden.value = driverId || ''; }
-      if (query && driverId && meta && meta.driver_lookup) {
-        query.value = meta.driver_lookup[driverId] || driverId;
+    function applyTypeUI() {
+      var typeEl = form.querySelector('[name="type"]');
+      var type = (typeEl ? String(typeEl.value || 'driver') : state.type) || 'driver';
+      var driverField = byId('driver-results-driver-field');
+      var teamField = byId('driver-results-team-field');
+      if (driverField) { driverField.style.display = type === 'team' ? 'none' : ''; }
+      if (teamField) { teamField.style.display = type === 'team' ? '' : 'none'; }
+    }
+
+    function sync(activeId, activeName) {
+      var typeEl = form.querySelector('[name="type"]');
+      if (typeEl) { typeEl.value = state.type; }
+      var driverHidden = form.querySelector('input[name="driver"]');
+      var driverQuery = form.querySelector('input[name="q"]');
+      var teamHidden = form.querySelector('input[name="team"]');
+      var teamQuery = form.querySelector('input[name="team_q"]');
+      if (state.type === 'team') {
+        if (driverHidden) { driverHidden.value = ''; }
+        if (driverQuery) { driverQuery.value = ''; }
+        if (teamHidden) { teamHidden.value = state.team || ''; }
+        if (teamQuery && state.team && meta && meta.team_lookup) {
+          teamQuery.value = meta.team_lookup[state.team] || state.team;
+        }
+      } else {
+        if (teamHidden) { teamHidden.value = ''; }
+        if (teamQuery) { teamQuery.value = ''; }
+        if (driverHidden) { driverHidden.value = state.driver || ''; }
+        if (driverQuery && state.driver && meta && meta.driver_lookup) {
+          driverQuery.value = meta.driver_lookup[state.driver] || state.driver;
+        }
       }
+      applyTypeUI();
       var hint = byId('driver-results-hint');
       if (hint) {
-        if (driverId && meta) {
-          var name = (meta.driver_lookup && meta.driver_lookup[driverId]) || driverId;
-          hint.innerHTML = '<p class="hint">Showing race results for <strong>' + esc(name) + '</strong>.</p>';
+        if (activeId && activeName) {
+          hint.innerHTML = '<p class="hint">Showing race results for <strong>' + esc(activeName) + '</strong>.</p>';
         } else {
           hint.innerHTML = '';
         }
       }
       var sub = byId('driver-results-sub');
       if (sub) {
-        sub.textContent = driverId ? '' : 'Select a driver above to build the chart.';
+        sub.textContent = activeId ? '' : 'Select a driver or team above to build the chart.';
       }
       var count = byId('driver-results-count');
       if (count) {
-        var n = (driverId && currentSummary && currentSummary.seasons) ? currentSummary.seasons.length : 0;
+        var n = (activeId && currentSummary && currentSummary.seasons) ? currentSummary.seasons.length : 0;
         count.textContent = n + ' season' + (n === 1 ? '' : 's');
       }
     }
 
     var currentSummary = null;
 
-    function render() {
+    function resolveDriver() {
       var driverId = state.driver;
       if (!driverId && state.q && meta) {
         var needle = norm(state.q);
@@ -2917,27 +3003,91 @@
       if (driverId && meta && meta.driver_lookup && !meta.driver_lookup[driverId]) {
         driverId = '';
       }
-      currentSummary = (driverId && rows) ? buildDriverResultSummary(rows, meta, driverId) : null;
+      return driverId;
+    }
+
+    function resolveTeam() {
+      var teamId = state.team;
+      if (!teamId && state.team_q && meta) {
+        var needle = norm(state.team_q);
+        var match = (meta.team_index || []).find(function (item) {
+          return norm(item.name) === needle || norm(item.key) === needle;
+        });
+        if (match) { teamId = match.key; }
+      }
+      if (teamId && meta && meta.team_lookup && !meta.team_lookup[teamId]) {
+        teamId = '';
+      }
+      return teamId;
+    }
+
+    function render() {
+      var activeId = '';
+      var activeName = '';
+      if (state.type === 'team') {
+        var teamId = resolveTeam();
+        state.team = teamId;
+        state.driver = '';
+        currentSummary = (teamId && rows) ? buildTeamResultSummary(rows, meta, teamId) : null;
+        activeId = teamId;
+        activeName = currentSummary ? currentSummary.name : ((meta && meta.team_lookup && meta.team_lookup[teamId]) || teamId || '');
+      } else {
+        var driverId = resolveDriver();
+        state.driver = driverId;
+        state.team = '';
+        currentSummary = (driverId && rows) ? buildDriverResultSummary(rows, meta, driverId) : null;
+        activeId = driverId;
+        activeName = currentSummary ? currentSummary.name : ((meta && meta.driver_lookup && meta.driver_lookup[driverId]) || driverId || '');
+      }
       window.F1DriverResults.render(target, currentSummary);
-      sync(driverId);
+      sync(activeId, activeName);
       markReady();
     }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      var hidden = form.querySelector('input[name="driver"]');
-      var query = form.querySelector('input[name="q"]');
+      var typeEl = form.querySelector('[name="type"]');
+      var driverHidden = form.querySelector('input[name="driver"]');
+      var driverQuery = form.querySelector('input[name="q"]');
+      var teamHidden = form.querySelector('input[name="team"]');
+      var teamQuery = form.querySelector('input[name="team_q"]');
+      var nextType = typeEl ? String(typeEl.value || 'driver') : 'driver';
+      if (nextType !== 'team') { nextType = 'driver'; }
       state = {
-        driver: hidden ? String(hidden.value || '').trim() : '',
-        q: query ? String(query.value || '').trim() : ''
+        type: nextType,
+        driver: nextType === 'driver' && driverHidden ? String(driverHidden.value || '').trim() : '',
+        q: nextType === 'driver' && driverQuery ? String(driverQuery.value || '').trim() : '',
+        team: nextType === 'team' && teamHidden ? String(teamHidden.value || '').trim() : '',
+        team_q: nextType === 'team' && teamQuery ? String(teamQuery.value || '').trim() : ''
       };
       render();
     });
 
+    var typeSelect = form.querySelector('[name="type"]');
+    if (typeSelect) {
+      typeSelect.addEventListener('change', function () {
+        state.type = String(typeSelect.value || 'driver') === 'team' ? 'team' : 'driver';
+        // only one filter active
+        if (state.type === 'team') { state.driver = ''; state.q = ''; }
+        else { state.team = ''; state.team_q = ''; }
+        applyTypeUI();
+        render();
+      });
+    }
+
     var hiddenInput = form.querySelector('input[name="driver"]');
     if (hiddenInput) {
       hiddenInput.addEventListener('change', function () {
+        if (state.type !== 'driver') { return; }
         state.driver = String(hiddenInput.value || '').trim();
+        render();
+      });
+    }
+    var teamHiddenInput = form.querySelector('input[name="team"]');
+    if (teamHiddenInput) {
+      teamHiddenInput.addEventListener('change', function () {
+        if (state.type !== 'team') { return; }
+        state.team = String(teamHiddenInput.value || '').trim();
         render();
       });
     }
@@ -2946,6 +3096,7 @@
       .then(function (values) {
         meta = values[0];
         rows = values[1];
+        applyTypeUI();
         render();
       })
       .catch(showError);
@@ -2964,7 +3115,7 @@
       initHeatmap();
     } else if (pageName === 'charts-network') {
       initNetwork();
-    } else if (pageName === 'charts-driver-results') {
+    } else if (pageName === 'charts-results-by-season' || pageName === 'charts-driver-results') {
       initDriverResults();
     }
   }

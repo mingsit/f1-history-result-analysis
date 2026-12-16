@@ -2323,10 +2323,21 @@
     return base + '/races/' + encodeURIComponent(String(year)) + '/' + encodeURIComponent(String(round)) + '/';
   }
 
+  function cellHtml(seasonYear, race, entry) {
+    if (!race || !entry) {
+      return '<td class="result-cell empty" aria-label="No race"></td>';
+    }
+    return '<td class="result-cell ' + cellClass(entry) + '" title="' + esc(raceTitle(seasonYear, race)) + '">' +
+      '<a class="result-cell-link" href="' + esc(raceHref(seasonYear, race.round)) + '" target="_blank" rel="noopener" aria-label="' + esc(raceTitle(seasonYear, race)) + '"></a></td>';
+  }
+
   function render(target, data) {
     if (!target) { return; }
     if (!data || !data.seasons || !data.seasons.length) {
-      target.innerHTML = '<div class="no-data">Select a driver to show race results.</div>';
+      var emptyMsg = 'Select a driver or team to show race results.';
+      if (data && data.mode === 'team') { emptyMsg = 'Select a team to show race results.'; }
+      else if (data && data.mode === 'driver') { emptyMsg = 'Select a driver to show race results.'; }
+      target.innerHTML = '<div class="no-data">' + esc(emptyMsg) + '</div>';
       return;
     }
     var seasons = data.seasons.slice().sort(function (a, b) { return a.year - b.year; });
@@ -2334,22 +2345,33 @@
     seasons.forEach(function (season) {
       maxRaces = Math.max(maxRaces, (season.races || []).length);
     });
+    var isTeam = data.mode === 'team';
     var html = '<div class="result-summary-wrap"><table class="result-summary-table"><tbody>';
     seasons.forEach(function (season) {
       var races = (season.races || []).slice().sort(function (a, b) {
         return (a.round || 0) - (b.round || 0);
       });
-      html += '<tr><th class="season-col">' + esc(season.year) + '</th>';
-      for (var r = 0; r < maxRaces; r += 1) {
-        var race = races[r];
-        if (!race) {
-          html += '<td class="result-cell empty" aria-label="No race"></td>';
-          continue;
+      if (isTeam) {
+        html += '<tr class="season-group-start"><th class="season-col" rowspan="2">' + esc(season.year) + '</th>';
+        for (var r = 0; r < maxRaces; r += 1) {
+          var race = races[r];
+          html += cellHtml(season.year, race, race ? race.best : null);
         }
-        html += '<td class="result-cell ' + cellClass(race) + '" title="' + esc(raceTitle(season.year, race)) + '">' +
-          '<a class="result-cell-link" href="' + esc(raceHref(season.year, race.round)) + '" target="_blank" rel="noopener" aria-label="' + esc(raceTitle(season.year, race)) + '"></a></td>';
+        html += '</tr><tr class="result-summary-subrow season-group-end">';
+        for (var r2 = 0; r2 < maxRaces; r2 += 1) {
+          var race2 = races[r2];
+          html += cellHtml(season.year, race2, race2 ? race2.worst : null);
+        }
+        html += '</tr>';
+      } else {
+        html += '<tr class="season-group-start season-group-end"><th class="season-col">' + esc(season.year) + '</th>';
+        for (var r3 = 0; r3 < maxRaces; r3 += 1) {
+          var race3 = races[r3];
+          html += cellHtml(season.year, race3, race3);
+        }
+        html += '</tr>';
       }
-      html += '</tr>';
+      html += '<tr class="season-gap-row" aria-hidden="true"><td colspan="' + (maxRaces + 1) + '"></td></tr>';
     });
     html += '</tbody></table></div>';
     target.innerHTML = html;
@@ -2364,6 +2386,31 @@
     return null;
   }
 
+  function initTypeToggle() {
+    var typeEl = document.getElementById('driver-results-type');
+    var driverField = document.getElementById('driver-results-driver-field');
+    var teamField = document.getElementById('driver-results-team-field');
+    var driverHidden = document.getElementById('driver-results-driver');
+    var driverQuery = document.getElementById('driver-results-q');
+    var teamHidden = document.getElementById('driver-results-team');
+    var teamQuery = document.getElementById('driver-results-team-q');
+    if (!typeEl) { return; }
+    function apply() {
+      var isTeam = typeEl.value === 'team';
+      if (driverField) { driverField.style.display = isTeam ? 'none' : ''; }
+      if (teamField) { teamField.style.display = isTeam ? '' : 'none'; }
+      if (isTeam) {
+        if (driverHidden) { driverHidden.value = ''; }
+        if (driverQuery) { driverQuery.value = ''; }
+      } else {
+        if (teamHidden) { teamHidden.value = ''; }
+        if (teamQuery) { teamQuery.value = ''; }
+      }
+    }
+    typeEl.addEventListener('change', apply);
+    apply();
+  }
+
   function init() {
     var targets = [
       { target: 'driver-results-chart', data: ['driver-results-data'] },
@@ -2374,6 +2421,7 @@
       if (!target) { return; }
       render(target, readData(item.data));
     });
+    initTypeToggle();
   }
 
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); }

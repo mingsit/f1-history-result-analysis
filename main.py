@@ -41,6 +41,37 @@ def read_all_data():
     return data
 
 
+def get_expected_rounds(year):
+    """Expected race count for a season (from F1 schedule; Wikipedia/F1 calendar source)."""
+    try:
+        schedule = fastf1.get_event_schedule(year, include_testing=False)
+    except Exception:
+        schedule = None
+    if schedule is not None:
+        try:
+            rounds = schedule
+            if 'RoundNumber' in rounds.columns:
+                rounds = rounds[rounds['RoundNumber'] > 0]
+            if len(rounds) > 0:
+                return int(len(rounds))
+        except Exception:
+            pass
+
+    # Fallback: Wikipedia season page infobox.
+    try:
+        from urllib.request import Request, urlopen
+        import re
+        url = f'https://en.wikipedia.org/wiki/{year}_Formula_One_World_Championship'
+        req = Request(url, headers={'User-Agent': 'f1-history-result-analysis/1.0'})
+        html = urlopen(req, timeout=20).read().decode('utf-8', errors='ignore')
+        m = re.search(r'>Races<.*?<td[^>]*>.*?(\d+)\s*<', html, re.S | re.I)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return None
+
+
 def get_stat(data, mode, equal_year_weight=False, average=False, average_threshold=1):
     ''' 
     equal_year_weight: False = Use rounds to caclulate | True = Treat every year as equal weighting
@@ -56,8 +87,17 @@ def get_stat(data, mode, equal_year_weight=False, average=False, average_thresho
     if equal_year_weight:
         for index in data:
             year, num = index
-            year_num_round[year] = num
-        year_num_round[2026] = 22  # Hardcode: 2026 should have a total of 22 races
+            if num > year_num_round[year]:
+                year_num_round[year] = num
+        # For an in-progress latest season: after round 1 data exists and until the last
+        # round is completed, use expected total race count from F1 schedule / Wikipedia.
+        if year_num_round:
+            latest_year = max(year_num_round)
+            completed_rounds = year_num_round.get(latest_year, 0)
+            if completed_rounds > 0:
+                expected = get_expected_rounds(latest_year)
+                if expected and completed_rounds < expected:
+                    year_num_round[latest_year] = expected
     
     if equal_year_weight:
         stat = defaultdict(float)
