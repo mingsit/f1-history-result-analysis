@@ -382,6 +382,7 @@
 
     var existing = Chart.getChart(canvas);
     if (existing) { existing.destroy(); }
+    hideTrendTooltip();
 
     var options = baseOptions();
     options.plugins.legend = {
@@ -397,12 +398,23 @@
         font: { size: 11 },
       },
     };
+    options.interaction = { mode: 'index', axis: 'x', intersect: false };
+    function valueText(rawValue) {
+      return numberFormat.format(rawValue) + ' pts';
+    }
+    options.plugins.tooltip.enabled = false;
     options.plugins.tooltip.callbacks = {
+      title: function (items) {
+        if (!items.length) { return ''; }
+        return (items[0].label || '');
+      },
       label: function (context) {
-        return ' ' + context.dataset.label + ': ' + numberFormat.format(context.parsed.y) + ' pts';
+        return ' ' + valueText(context.parsed.y);
       },
     };
-    options.interaction = { mode: 'nearest', axis: 'x', intersect: false };
+    options.plugins.tooltip.external = function (context) {
+      renderTrendTooltip(context, valueText);
+    };
     options.scales = {
       x: {
         grid: { color: 'rgba(255, 255, 255, 0.04)' },
