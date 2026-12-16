@@ -10,10 +10,6 @@
   <div>
     <p class="eyebrow">{{ year }} season · Round {{ round }}</p>
     <h1>{{ race_name }}</h1>
-    <p class="sub">
-      {{ starters }} starters · {{ finished }} classified · {{ points_finishers }} points finishers
-      {% if winning_margin is not None %}· winning margin +{{ winning_margin|num:3 }}s{% endif %}
-    </p>
   </div>
   <a class="btn ghost" href="{% url 'standings' %}?year={{ year }}">{{ year }} standings →</a>
 </div>

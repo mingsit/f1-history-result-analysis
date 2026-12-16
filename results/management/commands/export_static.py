@@ -170,20 +170,24 @@ class Command(BaseCommand):
 
         return re.sub(r'\b(href|src|action)="(/[^"]*)"', prefix, html)
 
-    def inject_app(self, html, page):
+    def inject_app(self, html, page=None):
         if 'data-f1-static' in html:
             return html
         base_json = json.dumps(self.base)
         page_json = json.dumps(page)
         # Put the page marker in <head> so inline page scripts (which may run
         # before the app bundle at the end of <body>) can detect a static build.
-        config = (
-            f'<script data-f1-static>window.F1_BASE = {base_json}; '
-            f'window.F1_PAGE = {page_json};</script>\n'
-        )
+        # F1_BASE is needed by all pages (e.g. driver chart links). F1_PAGE and
+        # static-app.js are only needed for pages rendered client-side.
+        config = f'<script data-f1-static>window.F1_BASE = {base_json};'
+        if page:
+            config += f' window.F1_PAGE = {page_json};'
+        config += '</script>\n'
         html = html.replace('</head>', config + '</head>', 1)
-        tags = f'<script data-f1-static src="{self.base}/static/js/static-app.js"></script>\n'
-        return html.replace('</body>', tags + '</body>')
+        if page:
+            tags = f'<script data-f1-static src="{self.base}/static/js/static-app.js"></script>\n'
+            html = html.replace('</body>', tags + '</body>')
+        return html
 
     def standings_navigation(self, html):
         """Make the season picker navigate to the pre-rendered year folders."""
@@ -205,8 +209,7 @@ class Command(BaseCommand):
         if standings:
             html = self.standings_navigation(html)
         html = self.rewrite_links(html)
-        if page:
-            html = self.inject_app(html, page)
+        html = self.inject_app(html, page)
         target = self.out / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding='utf-8')
